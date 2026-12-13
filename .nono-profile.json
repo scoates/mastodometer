@@ -1,0 +1,32 @@
+{
+  "extends": "claude",
+  "meta": {
+    "name": "mastodometer",
+    "description": "Claude Code for the mastodometer repo"
+  },
+  "filesystem": {
+    "read": [
+      "~/.swiftly"
+    ],
+    "allow": [
+      "~/Library/org.swift.swiftpm"
+    ],
+    "read_file": [
+      "/Users/sean/work"
+    ]
+  },
+  "command_policies": {
+    "commands": {
+      "git": {
+        "sandbox": {
+          "fs_read": [
+            "/Users/sean/work/mastodometer"
+          ],
+          "fs_write": [
+            "/Users/sean/work/mastodometer"
+          ]
+        }
+      }
+    }
+  }
+}
