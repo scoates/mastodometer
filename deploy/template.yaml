@@ -1,0 +1,172 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Mastodometer web app on Lambda, behind an API Gateway HTTP API, with one DynamoDB table.
+
+Parameters:
+  RateSalt:
+    Type: String
+    NoEcho: true
+    MinLength: 16
+    Description: HMAC key for hashing client IPs in rate-limit keys.
+  ReachCacheTTL:
+    Type: Number
+    Default: 600
+    Description: Seconds a reach lookup stays cached.
+  QuotesCacheTTL:
+    Type: Number
+    Default: 900
+    Description: Seconds a quotes lookup stays cached.
+  FreshPerWindow:
+    Type: Number
+    Default: 10
+    Description: Uncached lookups per client IP per window.
+  TotalPerWindow:
+    Type: Number
+    Default: 60
+    Description: All lookups per client IP per window.
+  RateWindow:
+    Type: Number
+    Default: 600
+    Description: Rate-limit window in seconds.
+  ThrottleRate:
+    Type: Number
+    Default: 5
+    Description: Requests per second across all clients, enforced by API Gateway.
+  ThrottleBurst:
+    Type: Number
+    Default: 10
+  LogLevel:
+    Type: String
+    Default: info
+    AllowedValues: [trace, debug, info, notice, warning, error, critical]
+
+Resources:
+  Table:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
+
+  LogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      RetentionInDays: 14
+
+  FunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: logs-and-table
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt LogGroup.Arn
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:DeleteItem
+                  - dynamodb:Query
+                  - dynamodb:BatchWriteItem
+                Resource: !GetAtt Table.Arn
+
+  Function:
+    Type: AWS::Lambda::Function
+    Properties:
+      Runtime: provided.al2023
+      Architectures: [arm64]
+      Handler: bootstrap
+      MemorySize: 256
+      Timeout: 15
+      Role: !GetAtt FunctionRole.Arn
+      # Local path; `aws cloudformation package` uploads it and rewrites this to S3.
+      Code: ../build/lambda.zip
+      LoggingConfig:
+        LogGroup: !Ref LogGroup
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref Table
+          RATE_SALT: !Ref RateSalt
+          CACHE_TTL_REACH: !Ref ReachCacheTTL
+          CACHE_TTL_QUOTES: !Ref QuotesCacheTTL
+          RATE_FRESH_PER_WINDOW: !Ref FreshPerWindow
+          RATE_TOTAL_PER_WINDOW: !Ref TotalPerWindow
+          RATE_WINDOW: !Ref RateWindow
+          LIMITS_DEADLINE: "10"
+          LIMITS_UPSTREAM_TIMEOUT: "4"
+          LIMITS_BOOSTERS_PAGES: "4"
+          LIMITS_QUOTES_MAX: "200"
+          LOG_LEVEL: !Ref LogLevel
+
+  HttpApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: !Ref AWS::StackName
+      ProtocolType: HTTP
+
+  Integration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref HttpApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt Function.Arn
+      PayloadFormatVersion: "2.0"
+      TimeoutInMillis: 16000
+
+  DefaultRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: $default
+      Target: !Sub integrations/${Integration}
+
+  Stage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref HttpApi
+      StageName: $default
+      AutoDeploy: true
+      DefaultRouteSettings:
+        ThrottlingRateLimit: !Ref ThrottleRate
+        ThrottlingBurstLimit: !Ref ThrottleBurst
+
+  InvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref Function
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*
+
+Outputs:
+  Url:
+    Value: !GetAtt HttpApi.ApiEndpoint
+  TableName:
+    Value: !Ref Table
+  LogGroup:
+    Value: !Ref LogGroup
