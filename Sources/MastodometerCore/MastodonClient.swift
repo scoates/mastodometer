@@ -10,6 +10,8 @@ public enum MastodonError: Error, Equatable, Sendable {
     case timedOut
     case unreachable(String)
     case invalidResponse(String)
+    /// A redirect or link led to a host that isn't a public DNS name.
+    case disallowedHost(String)
 }
 
 /// Why a paged fetch stopped.

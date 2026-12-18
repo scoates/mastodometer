@@ -1,13 +1,23 @@
 # Mastodometer
 
-A web app with two tools for public Mastodon data:
+A web app with two tools for public Fediverse data:
 
 - **Reach** (`/reach/<post URL without https://>`): estimates how many people a post reached, from the author's followers and the followers of each booster. Port of `mastodometer.py`.
-- **Popular posts** (`/popular/<profile URL without https://>`): an account's recent posts, without boosts of other people's posts, sorted by favourites, boosts or date. The 25 at the top of the order are listed, or all of them with `all=1`. Each links to its reach estimate.
+- **Popular posts** (`/popular/<profile URL without https://>`): a Mastodon account's recent posts, without boosts of other people's posts, sorted by favourites, boosts or date. The 25 at the top of the order are listed, or all of them with `all=1`. Each links to its reach estimate.
 
 The forms submit `?url=`, which redirects (303) to the path form, leaving out options set to their defaults. URLs with `%`, `?` or `#` stay in `?url=` form. A URL without a scheme gets `https://`. HEAD requests are answered as GET without the body.
 
-The reach page shows the post's text with its links (other formatting is dropped, and only https links are kept), behind its content warning if it has one, and its quote count, on instances running Mastodon 4.5 or later. Quotes aren't part of the estimate. If the username in the URL doesn't match the post's author, which happens when an ID is cut short, the lookup is refused.
+The reach page shows the post's text with its links (other formatting is dropped, and only https links are kept), behind its content warning if it has one, and its quote count, on servers running Mastodon 4.5 or later. Quotes aren't part of the estimate. If the username in the URL doesn't match the post's author, which happens when an ID is cut short, the lookup is refused.
+
+## How a post is read
+
+1. The post URL is fetched over ActivityPub, asking for `application/activity+json`. An HTML page is followed to its `<link rel="alternate" type="application/activity+json">`. Up to 3 redirects are followed; every host has to be a public DNS name.
+2. A post served from a host other than the one in its `id` is fetched again from its `id`, so a copy on another server leads to the original.
+3. When the post's `id` or `url` has a Mastodon API shape (`/users/<user>/statuses/<id>`, `/@<user>/<id>` or `/notice/<id>`), the boosters come from that server's `reblogged_by` (Mastodon, Akkoma and Pleroma).
+4. Otherwise the author's actor gives the follower count and opt-outs, and the post's `shares` gives the boost count. ActivityPub doesn't say who boosted, so the page shows the author's followers as a floor.
+5. If the post can't be read over ActivityPub (some servers only answer signed requests), a Mastodon API URL is looked up through that API.
+
+ActivityPub requests are signed (HTTP Signatures, rsa-sha256 over `(request-target) host date`) as the app's actor, `/actor`, an `Application` with WebFinger at `acct:mastodometer@<domain>`. Server admins can see and block it. Its inbox accepts deliveries and discards them.
 
 Attachments are listed by kind and alt text, with a link to the file. Each preview image sits inside a closed `<details>` element with `loading="lazy"`, so the visitor's browser fetches it from the instance's media host only when they open "Load preview". The content security policy allows `img-src https:` for this; everything else is limited to the page itself.
 
@@ -17,7 +27,7 @@ Swift and Hummingbird, rendered with Elementary, run on AWS Lambda in ca-central
 
 | Signal on an account | Effect |
 | --- | --- |
-| `#nobot` or `#nobots` in the bio or a profile field value; `noindex: true` | Not processed. As the post's author or the looked-up account, the request is refused. As a booster, it is left out of the estimate and the page shows only a count. |
+| `#nobot` or `#nobots` in the bio or a profile field value; `noindex: true` (Mastodon API only) | Not processed. As the post's author or the looked-up account, the request is refused. As a booster, it is left out of the estimate and the page shows only a count. |
 | `indexable: false` or `discoverable: false` | Processed live, never written to long-term storage. |
 | Missing or null fields | No opt-out. |
 
@@ -70,5 +80,7 @@ Deploy files:
 `scripts/deploy.sh [stack] [Key=Value ...]` deploys the same template and parameters with `aws cloudformation deploy`, for creating the stack before Git sync is connected or previewing a change (`REVIEW=1`). `ROLE_ARN` sets the stack's service role.
 
 The rate-limit salt is the SSM String parameter `/mastodometer/rate-salt`, read at deploy time.
+
+The actor's private key is the SSM SecureString parameter `/mastodometer/actor-key` (an RSA key of 2048 bits or more, PEM), read by the function at startup. Without it, requests go unsigned and `/actor` is a 404. Locally, `ACTOR_KEY_FILE` names a PEM file, and `PUBLIC_URL` sets the base of the actor's ID.
 
 The stack outputs the app's URL, table name and log group. The table has `DeletionPolicy: Retain`, so deleting the stack leaves it in place.

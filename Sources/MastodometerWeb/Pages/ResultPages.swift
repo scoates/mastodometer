@@ -12,7 +12,7 @@ struct CompletenessNotice: HTML, Sendable {
             case .capped:
                 p(.class("notice")) { cappedText }
             case .partial:
-                p(.class("notice")) { "The instance was slow to answer, so these results are partial. They aren't cached; try again shortly." }
+                p(.class("notice")) { "The server was slow to answer, so these results are partial. They aren't cached; try again shortly." }
         }
     }
 }
@@ -131,6 +131,20 @@ struct PostText: HTML, Sendable {
     }
 }
 
+/// A count, or a muted note when the server doesn't give it.
+struct CountText: HTML, Sendable {
+    let count: Int?
+    let missing: String
+
+    var body: some HTML {
+        if let count {
+            Format.number(count)
+        } else {
+            span(.class("muted")) { missing }
+        }
+    }
+}
+
 struct ReachPage: HTML, Sendable {
     let paths: Paths
     let url: String
@@ -148,24 +162,38 @@ struct ReachPage: HTML, Sendable {
                 cappedText: "Only the first \(Format.number(snapshot.boosters.count + snapshot.excludedBoosters)) boosters were read."
             )
             section(.class("result")) {
-                p(.class("result-label")) { "Estimated reach" }
-                p(.class("result-value")) { "\(Format.number(estimate.estimated)) people" }
-                p(.class("result-detail")) {
-                    "At most \(Format.number(estimate.naiveUpperBound)) if none of these accounts share any followers."
+                if snapshot.listsBoosters {
+                    p(.class("result-label")) { "Estimated reach" }
+                    p(.class("result-value")) { "\(Format.number(estimate.estimated)) people" }
+                    p(.class("result-detail")) {
+                        "At most \(Format.number(estimate.naiveUpperBound)) if none of these accounts share any followers."
+                    }
+                } else {
+                    p(.class("result-label")) { "Reach" }
+                    if let followers = snapshot.authorFollowers {
+                        p(.class("result-value")) { "At least \(Format.number(followers)) people" }
+                    } else {
+                        p(.class("result-value")) { "Unknown" }
+                    }
+                    p(.class("result-detail")) {
+                        "\(snapshot.host) doesn't say who boosted this post, so only the author's followers are counted."
+                    }
                 }
             }
             dl(.class("stats")) {
                 div {
                     dt { "Author followers" }
-                    dd { Format.number(snapshot.authorFollowers) }
+                    dd { CountText(count: snapshot.authorFollowers, missing: "hidden") }
                 }
                 div {
                     dt { "Boosts" }
-                    dd { Format.number(snapshot.reblogsCount) }
+                    dd { CountText(count: snapshot.reblogsCount, missing: "not reported") }
                 }
-                div {
-                    dt { "Boosters counted" }
-                    dd { Format.number(snapshot.boosters.count) }
+                if snapshot.listsBoosters {
+                    div {
+                        dt { "Boosters counted" }
+                        dd { Format.number(snapshot.boosters.count) }
+                    }
                 }
                 if snapshot.excludedBoosters > 0 {
                     div {
@@ -207,13 +235,15 @@ struct ReachPage: HTML, Sendable {
                     }
                 }
             }
-            details(.class("explainer")) {
-                summary { "How this is estimated" }
-                p {
-                    "The estimate starts with the author's followers and adds each counted booster's followers, discounted twice. "
-                    "Overlap (\(parameters.overlap)) is the share of a booster's followers assumed to have seen the post already. "
-                    "Decay (\(parameters.decayRate)) multiplies each later booster's contribution again, in the order the instance lists them. "
-                    "Quotes, replies and boosts of boosts aren't counted."
+            if snapshot.listsBoosters {
+                details(.class("explainer")) {
+                    summary { "How this is estimated" }
+                    p {
+                        "The estimate starts with the author's followers and adds each counted booster's followers, discounted twice. "
+                        "Overlap (\(parameters.overlap)) is the share of a booster's followers assumed to have seen the post already. "
+                        "Decay (\(parameters.decayRate)) multiplies each later booster's contribution again, in the order the server lists them. "
+                        "Quotes, replies and boosts of boosts aren't counted."
+                    }
                 }
             }
             p(.class("meta")) {
@@ -243,9 +273,9 @@ struct ErrorPage: HTML, Sendable {
             case .authorMismatch(let user, _, _):
                 "That post isn't by @\(user)"
             case .timedOut:
-                "The instance took too long"
+                "The server took too long"
             case .upstream:
-                "The instance had a problem"
+                "The server had a problem"
         }
     }
 
@@ -258,11 +288,11 @@ struct ErrorPage: HTML, Sendable {
             case .rateLimited:
                 "Too many lookups from your address. Wait a few minutes and try again."
             case .notFound:
-                "The instance says that post or account doesn't exist, or isn't public."
+                "The server says that post or account doesn't exist, or isn't public."
             case .authorMismatch(_, let host, let statusID):
                 "On \(host), post \(statusID) belongs to a different account. The URL may have been cut off; check that the number matches the post you meant."
             case .timedOut:
-                "The instance didn't answer in time. Try again shortly."
+                "The server didn't answer in time. Try again shortly."
             case .upstream(let detail):
                 detail
         }

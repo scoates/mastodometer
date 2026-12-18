@@ -30,18 +30,27 @@ public struct ReachSnapshot: Codable, Sendable, Equatable {
     public let quotesCount: Int?
     public let authorHandle: String
     public let authorDisplayName: String
-    public let authorFollowers: Int
+    /// Nil when the author's server hides it.
+    public let authorFollowers: Int?
     public let authorAllowsStorage: Bool
-    public let reblogsCount: Int
+    /// Nil when the server doesn't report boosts.
+    public let reblogsCount: Int?
     /// In the order the API returned them.
     public let boosters: [Booster]
     /// Boosters left out because of a hard opt-out.
     public let excludedBoosters: Int
     public let completeness: Completeness
     public let fetchedAt: Date
+    /// False when the server doesn't say who boosted. Nil in snapshots cached
+    /// before this was added, which all came from the Mastodon API.
+    public var boostersListed: Bool? = nil
+
+    public var listsBoosters: Bool {
+        boostersListed ?? true
+    }
 
     public func estimate(_ parameters: ReachParameters) -> ReachEstimate {
-        ReachEstimate(authorFollowers: authorFollowers, boosters: boosters, parameters: parameters)
+        ReachEstimate(authorFollowers: authorFollowers ?? 0, boosters: boosters, parameters: parameters)
     }
 }
 
@@ -83,9 +92,111 @@ public struct LookupResult<Snapshot: Sendable>: Sendable {
 public enum Lookups {
     public static let popularTextLimit = 280
 
-    /// Fetches a post and its boosters. Throws `OptedOutError` if the author has a
-    /// hard opt-out; boosters with one are counted in `excludedBoosters` and dropped.
+    /// Fetches a post and its boosters. The post is read over ActivityPub,
+    /// from the server it was posted on. Boosters come from that server's
+    /// Mastodon API when it has one; otherwise only the author's followers and
+    /// the boost count are known. When the post can't be read over ActivityPub,
+    /// a Mastodon-style URL is looked up through the API of the server it names.
+    ///
+    /// Throws `OptedOutError` if the author has a hard opt-out; boosters with
+    /// one are counted in `excludedBoosters` and dropped.
     public static func reach(
+        _ post: PostURL,
+        activityPub: some ActivityPubAPI,
+        api: some MastodonAPI,
+        maxBoosterPages: Int,
+        deadline: Deadline,
+        logger: Logger
+    ) async throws -> LookupResult<ReachSnapshot> {
+        let apPost: APPost?
+        let apFailure: any Error
+        do {
+            apPost = try await Resolver.post(post.url, api: activityPub, deadline: deadline, logger: logger)
+            apFailure = ResolveError.noActivityPub(host: post.host)
+            logger.debug("ActivityPub post", metadata: ["id": "\(apPost?.id ?? "")"])
+        } catch let error as ResolveError {
+            guard case .noActivityPub = error else {
+                throw error
+            }
+            logger.debug("no ActivityPub post", metadata: ["url": "\(post.url)", "error": "\(error)"])
+            apPost = nil
+            apFailure = error
+        } catch {
+            // Servers that require signed fetches refuse unsigned ones, but
+            // their Mastodon API may still answer.
+            logger.debug("no ActivityPub post", metadata: ["url": "\(post.url)", "error": "\(error)"])
+            apPost = nil
+            apFailure = error
+        }
+
+        let reference: StatusReference?
+        if let apPost {
+            reference = [apPost.id, apPost.url ?? ""].lazy.compactMap { try? StatusReference(url: $0) }.first
+        } else {
+            reference = try? StatusReference(url: post.url)
+        }
+        logger.debug("Mastodon API reference", metadata: ["host": "\(reference?.host ?? "none")", "id": "\(reference?.statusID ?? "none")"])
+
+        guard let apPost else {
+            guard let reference else {
+                throw apFailure
+            }
+            return try await reachFromAPI(reference, api: api, maxBoosterPages: maxBoosterPages, deadline: deadline, logger: logger)
+        }
+        if let reference {
+            do {
+                return try await reachFromAPI(reference, api: api, maxBoosterPages: maxBoosterPages, deadline: deadline, logger: logger)
+            } catch let error as MastodonError where error != .timedOut {
+                logger.debug("Mastodon API unavailable; using ActivityPub only", metadata: ["error": "\(error)"])
+            }
+        }
+        return try await reachFromActivityPub(apPost, activityPub: activityPub, deadline: deadline, logger: logger)
+    }
+
+    /// A post whose server doesn't list boosters: the author comes from their
+    /// actor document and the boost count from the post's `shares`.
+    static func reachFromActivityPub(
+        _ post: APPost,
+        activityPub: some ActivityPubAPI,
+        deadline: Deadline,
+        logger: Logger
+    ) async throws -> LookupResult<ReachSnapshot> {
+        let author = try await Resolver.actor(post.attributedTo, api: activityPub, deadline: deadline)
+        let authorOptOut = OptOut.classify(author)
+        logger.debug("author", metadata: ["handle": "\(author.handle)", "optOut": "\(authorOptOut)"])
+        guard authorOptOut.allowsProcessing else {
+            throw OptedOutError(handle: author.handle)
+        }
+        let followers = await Resolver.count(author.followers, owner: author.id, api: activityPub, deadline: deadline, logger: logger)
+        let shares = await Resolver.count(post.shares, owner: post.id, api: activityPub, deadline: deadline, logger: logger)
+        logger.debug("counts", metadata: ["followers": "\(followers.map(String.init) ?? "hidden")", "shares": "\(shares.map(String.init) ?? "none")"])
+
+        let snapshot = ReachSnapshot(
+            host: ActivityPub.host(of: post.id) ?? "",
+            statusID: post.id,
+            statusURL: post.url ?? post.id,
+            statusCreatedAt: post.published,
+            body: PostBody.parse(post.content),
+            spoilerText: post.summary,
+            sensitive: post.sensitive,
+            media: post.media,
+            quotesCount: nil,
+            authorHandle: author.handle,
+            authorDisplayName: author.name,
+            authorFollowers: followers,
+            authorAllowsStorage: authorOptOut.allowsStorage,
+            reblogsCount: shares,
+            boosters: [],
+            excludedBoosters: 0,
+            completeness: .complete,
+            fetchedAt: Date(),
+            boostersListed: false
+        )
+        return LookupResult(snapshot: snapshot, optedOutHandles: authorOptOut == .none ? [] : [author.handle])
+    }
+
+    /// A post read through the Mastodon API, with its boosters.
+    static func reachFromAPI(
         _ reference: StatusReference,
         api: some MastodonAPI,
         maxBoosterPages: Int,
@@ -158,7 +269,8 @@ public enum Lookups {
             boosters: boosters,
             excludedBoosters: excluded,
             completeness: completeness,
-            fetchedAt: Date()
+            fetchedAt: Date(),
+            boostersListed: true
         )
         return LookupResult(snapshot: snapshot, optedOutHandles: optedOut)
     }

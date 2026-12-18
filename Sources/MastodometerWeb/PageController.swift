@@ -32,7 +32,7 @@ public struct PageController: Sendable {
         let query = request.uri.queryParameters
         let url = Links.normalized(query.get("url") ?? "")
         let parameters = Self.reachParameters(request)
-        if Links.pathForm(url) != nil, (try? StatusReference(url: url)) != nil {
+        if Links.pathForm(url) != nil, (try? PostURL(url: url)) != nil {
             return Self.redirect(Links.reach(Self.paths.reach, url: url, parameters: parameters), context: context)
         }
         return await renderReach(url: url, parameters: parameters, request: request, context: context)
@@ -48,13 +48,13 @@ public struct PageController: Sendable {
     func renderReach(url: String, parameters: ReachParameters, request: Request, context: Context) async -> Response {
         context.logger.debug("reach request", metadata: ["url": "\(url)"])
         do {
-            let reference: StatusReference
+            let post: PostURL
             do {
-                reference = try StatusReference(url: url)
+                post = try PostURL(url: url)
             } catch {
                 throw AppError.badInput(Self.describe(error, expecting: "a post URL like https://scoat.es/@sean/117560590615911138"))
             }
-            let served = try await app.reach(reference, client: Self.client(context))
+            let served = try await app.reach(post, client: Self.client(context))
             return HTMLResponse(additionalHeaders: Self.resultHeaders) {
                 ReachPage(paths: Self.paths, url: url, snapshot: served.snapshot, parameters: parameters, cached: served.cached)
             }
@@ -141,6 +141,48 @@ public struct PageController: Sendable {
         return Response(status: .seeOther, headers: [.location: location])
     }
 
+    /// The app's ActivityPub actor, which signed fetches name as their key's owner.
+    @GET("/actor")
+    @Sendable func actor(request: Request, context: Context) async throws -> Response {
+        guard let actor = app.actor else {
+            return Response(status: .notFound)
+        }
+        return Self.json(actor.document, contentType: "application/activity+json")
+    }
+
+    @GET("/actor/outbox")
+    @Sendable func outbox(request: Request, context: Context) async throws -> Response {
+        guard let actor = app.actor else {
+            return Response(status: .notFound)
+        }
+        return Self.json(actor.outbox, contentType: "application/activity+json")
+    }
+
+    /// Accepts deliveries and discards them; the actor follows no one, so
+    /// nothing sent here needs handling.
+    @POST("/actor/inbox")
+    @Sendable func inbox(request: Request, context: Context) async throws -> Response {
+        context.logger.debug("inbox delivery discarded")
+        return Response(status: .accepted)
+    }
+
+    @GET("/.well-known/webfinger")
+    @Sendable func webFinger(request: Request, context: Context) async throws -> Response {
+        let resource = request.uri.queryParameters.get("resource") ?? ""
+        guard let answer = app.actor?.webFinger(resource: resource) else {
+            return Response(status: .notFound)
+        }
+        return Self.json(answer, contentType: "application/jrd+json")
+    }
+
+    static func json(_ value: JSONValue, contentType: String) -> Response {
+        Response(
+            status: .ok,
+            headers: [.contentType: contentType],
+            body: .init(byteBuffer: ByteBuffer(string: AppActor.encode(value)))
+        )
+    }
+
     @GET("/robots.txt")
     @Sendable func robots(request: Request, context: Context) async throws -> Response {
         let body = "User-agent: *\nDisallow: \(Self.$Routing.reach.path)\nDisallow: \(Self.$Routing.popular.path)\n"
@@ -172,7 +214,7 @@ public struct PageController: Sendable {
     static func describe(_ error: any Error, expecting: String) -> String {
         switch error as? MastodonURLError {
             case .disallowedHost(let host):
-                "\(host) isn't a public instance address."
+                "\(host) isn't a public server address."
             default:
                 "Enter \(expecting)."
         }

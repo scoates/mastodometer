@@ -17,6 +17,8 @@ final class StubMastodon: MastodonAPI {
         var accountStatuses: [String: [Status]] = [:]
         var delay: Duration = .zero
         var calls = 0
+        /// The host of each `status` call.
+        var statusHosts: [String] = []
     }
 
     let state = Mutex(State())
@@ -42,6 +44,7 @@ final class StubMastodon: MastodonAPI {
     }
 
     func status(host: String, id: String, deadline: Deadline) async throws(MastodonError) -> Status {
+        state.withLock { $0.statusHosts.append(host) }
         try await wait(try await record(), deadline: deadline)
         guard let status = state.withLock({ $0.statuses[id] }) else {
             throw .notFound
@@ -66,6 +69,39 @@ final class StubMastodon: MastodonAPI {
         try await wait(try await record(), deadline: deadline)
         let statuses = state.withLock { $0.accountStatuses[accountID] } ?? []
         return Paged(items: Array(statuses.prefix(limit)), completeness: .complete)
+    }
+}
+
+/// In-memory ActivityPub servers. A URL with no document answers 401, as a
+/// server that requires signed fetches does.
+final class StubActivityPub: ActivityPubAPI {
+    struct State {
+        var documents: [String: APDocument] = [:]
+        var fetched: [String] = []
+    }
+
+    let state = Mutex(State())
+
+    var fetched: [String] { state.withLock { $0.fetched } }
+
+    func add(_ url: String, json: String) throws {
+        let value = try JSONValue.decode(Data(json.utf8))
+        state.withLock { $0.documents[url] = .object(value) }
+    }
+
+    func add(_ url: String, page alternate: String?) {
+        state.withLock { $0.documents[url] = .page(alternate: alternate) }
+    }
+
+    func fetch(_ url: String, deadline: Deadline) async throws(MastodonError) -> APFetched {
+        let document = state.withLock { state in
+            state.fetched.append(url)
+            return state.documents[url]
+        }
+        guard let document else {
+            throw .httpStatus(401)
+        }
+        return APFetched(url: url, document: document)
     }
 }
 
@@ -101,17 +137,20 @@ func status(
 
 struct Harness {
     let stub = StubMastodon()
+    let activityPub = StubActivityPub()
     let store = MemoryStore()
     let config: AppConfig
+    let actor: AppActor?
 
-    init(config: AppConfig = AppConfig(rateSalt: "test")) {
+    init(config: AppConfig = AppConfig(rateSalt: "test"), actor: AppActor? = nil) {
         self.config = config
+        self.actor = actor
     }
 
     func test(_ body: @Sendable (any TestClientProtocol) async throws -> Void) async throws {
         var logger = Logger(label: "test")
         logger.logLevel = .debug
-        let app = Mastodometer(api: stub, store: store, config: config, logger: logger)
+        let app = Mastodometer(api: stub, activityPub: activityPub, actor: actor, store: store, config: config, logger: logger)
         let responder: ContextAdapter<LocalRequestContext> = AppRouter.responder(app: app) { $0.clientAddress }
         let application = Application(responder: responder, logger: logger)
         try await application.test(.router, body)
@@ -159,7 +198,7 @@ let reachPath = "/reach/scoat.es/@sean/111"
         #expect(keys.contains("ACCT#sean@scoat.es BOOSTEDBY#alice@scoat.es#scoat.es#111"))
         #expect(!keys.contains { $0.contains("bob") })
         #expect(!keys.contains { $0.contains("carol") })
-        let cached = try #require(await harness.store.get(ResultCache.reachKey(StatusReference(host: "scoat.es", statusID: "111"))))
+        let cached = try #require(await harness.store.get(ResultCache.reachKey(PostURL(url: postURL))))
         #expect(cached["payload"]?.string?.contains("carol") == false)
     }
 
@@ -274,6 +313,7 @@ let reachPath = "/reach/scoat.es/@sean/111"
             #expect(response.status == .badRequest)
         }
         #expect(harness.stub.calls == 0)
+        #expect(harness.activityPub.fetched.isEmpty)
     }
 }
 
@@ -503,6 +543,18 @@ let reachPath = "/reach/scoat.es/@sean/111"
             #expect(response.status == .ok)
             #expect(response.text.contains(#"action="/reach""#))
             #expect(response.text.contains(#"action="/popular""#))
+            #expect(response.text.components(separatedBy: #"<details class="options">"#).count == 3)
+        }
+    }
+
+    @Test func optionsOpenWhenNotDefault() async throws {
+        let harness = Harness()
+        harness.stub.state.withLock { $0.statuses["111"] = status("111", by: account("sean", followers: 10)) }
+        try await harness.test { client in
+            let defaults = try await client.execute(uri: reachPath, method: .get)
+            #expect(defaults.text.contains(#"<details class="options">"#))
+            let adjusted = try await client.execute(uri: reachPath + "?overlap=0.1", method: .get)
+            #expect(adjusted.text.contains(#"<details class="options" open"#))
         }
     }
 
@@ -592,7 +644,7 @@ let reachPath = "/reach/scoat.es/@sean/111"
     @Test func unparseableURLIsNotRedirected() async throws {
         let harness = Harness()
         try await harness.test { client in
-            let response = try await client.execute(uri: "/reach?url=scoat.es%2Fabout", method: .get)
+            let response = try await client.execute(uri: "/reach?url=localhost%2Fabout", method: .get)
             #expect(response.status == .badRequest)
         }
     }
@@ -617,6 +669,180 @@ let reachPath = "/reach/scoat.es/@sean/111"
             #expect(head.headers[.contentSecurityPolicy] != nil)
             let index = try await client.execute(uri: "/", method: .head)
             #expect(index.status == .ok)
+        }
+    }
+}
+
+/// Posts read over ActivityPub. The fixtures are trimmed from real responses
+/// (flipboard.com and scoat.es, December 2026).
+@Suite struct ActivityPubReachTests {
+    static let flipboardPage = "https://flipboard.com/@cbcnews/top-stories-01r3k2ttz/-/a-CosOGIKhSeSLuXzgpmcoZA%3Aa%3A107108217-%2F0"
+    static let flipboardNote = "https://flipboard.com/users/cbcnews/statuses/CosOGIKhSeSLuXzgpmcoZA:a:107108217"
+
+    static func flipboardHarness(summary: String = "<p>Canadian breaking news and analysis</p>") throws -> Harness {
+        let harness = Harness()
+        harness.activityPub.add(flipboardPage, page: flipboardNote)
+        try harness.activityPub.add(
+            flipboardNote,
+            json: """
+                {"id":"\(flipboardNote)","type":"Note","attributedTo":"https://flipboard.com/users/cbcnews",
+                "published":"2026-12-18T03:04:35Z","url":"\(flipboardPage)",
+                "content":"<p>Metal detectorist finds man's wedding ring &mdash; 8 years later</p>"}
+                """
+        )
+        try harness.activityPub.add(
+            "https://flipboard.com/users/cbcnews",
+            json: """
+                {"type":"Person","id":"https://flipboard.com/users/cbcnews","preferredUsername":"cbcnews",
+                "name":"CBC News","followers":"https://flipboard.com/users/cbcnews/followers",
+                "discoverable":true,"indexable":true,"attachment":null,"summary":"\(summary)"}
+                """
+        )
+        try harness.activityPub.add(
+            "https://flipboard.com/users/cbcnews/followers",
+            json: #"{"type":"OrderedCollection","id":"https://flipboard.com/users/cbcnews/followers","totalItems":70713}"#
+        )
+        return harness
+    }
+
+    static func uri(_ url: String) -> String {
+        "/reach?url=" + (url.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "")
+    }
+
+    @Test func serverWithoutBoosterListShowsFollowersAsFloor() async throws {
+        let harness = try Self.flipboardHarness()
+        try await harness.test { client in
+            let response = try await client.execute(uri: Self.uri(Self.flipboardPage), method: .get)
+            #expect(response.status == .ok)
+            #expect(response.text.contains("Reach of a post by @cbcnews@flipboard.com"))
+            #expect(response.text.contains("At least 70,713 people"))
+            #expect(response.text.contains("flipboard.com doesn't say who boosted this post"))
+            #expect(response.text.contains("not reported"))
+            #expect(response.text.contains("Metal detectorist finds man's wedding ring — 8 years later"))
+            #expect(!response.text.contains("How this is estimated"))
+        }
+        #expect(harness.stub.calls == 0)
+        let keys = await harness.store.allKeys().map { "\($0.pk) \($0.sk)" }
+        #expect(keys.contains("ACCT#cbcnews@flipboard.com PROFILE"))
+    }
+
+    @Test func actorOptOutIsRefused() async throws {
+        let harness = try Self.flipboardHarness(summary: "<p>Please, #nobot</p>")
+        try await harness.test { client in
+            let response = try await client.execute(uri: Self.uri(Self.flipboardPage), method: .get)
+            #expect(response.status == .forbidden)
+        }
+        #expect(!harness.activityPub.fetched.contains("https://flipboard.com/users/cbcnews/followers"))
+    }
+
+    @Test func sharesCountIsShownWithoutBoosterList() async throws {
+        let harness = Harness()
+        let note = "https://example.social/objects/1"
+        try harness.activityPub.add(
+            note,
+            json: """
+                {"id":"\(note)","type":"Note","attributedTo":"https://example.social/users/ann",
+                "content":"<p>hi</p>","shares":{"type":"Collection","totalItems":3}}
+                """
+        )
+        try harness.activityPub.add(
+            "https://example.social/users/ann",
+            json: #"{"type":"Person","id":"https://example.social/users/ann","preferredUsername":"ann","followers":{"totalItems":12}}"#
+        )
+        try await harness.test { client in
+            let response = try await client.execute(uri: "/reach/example.social/objects/1", method: .get)
+            #expect(response.status == .ok)
+            #expect(response.text.contains("At least 12 people"))
+            #expect(response.text.contains("<dt>Boosts</dt><dd>3</dd>"))
+        }
+    }
+
+    /// A Mastodon post seen through another server's copy: the post is read
+    /// from its origin, and the boosters from the origin's API.
+    @Test func remoteCopySwitchesToOrigin() async throws {
+        let harness = Harness()
+        let copy = "https://scoat.es/@alice@other.example/555"
+        let origin = "https://other.example/users/alice/statuses/777"
+        let note = """
+            {"id":"\(origin)","type":"Note","attributedTo":"https://other.example/users/alice",
+            "url":"https://other.example/@alice/777","content":"<p>hi</p>",
+            "shares":{"type":"Collection","totalItems":1}}
+            """
+        try harness.activityPub.add(copy, json: note)
+        try harness.activityPub.add(origin, json: note)
+        let alice = account("alice", followers: 40)
+        harness.stub.state.withLock { state in
+            state.statuses["777"] = status("777", by: alice, reblogs: 1)
+            state.boosters["777"] = Paged(items: [account("bob", followers: 100)], completeness: .complete)
+        }
+        try await harness.test { client in
+            let response = try await client.execute(uri: "/reach/scoat.es/@alice@other.example/555", method: .get)
+            #expect(response.status == .ok)
+            #expect(response.text.contains("Reach of a post by @alice@other.example"))
+            #expect(response.text.contains("@bob@other.example"))
+        }
+        #expect(harness.activityPub.fetched == [copy, origin])
+        #expect(harness.stub.state.withLock { $0.statusHosts } == ["other.example"])
+    }
+
+    @Test func profileURLIsRefused() async throws {
+        let harness = Harness()
+        try harness.activityPub.add(
+            "https://example.social/@ann",
+            json: #"{"type":"Person","id":"https://example.social/users/ann","preferredUsername":"ann"}"#
+        )
+        try await harness.test { client in
+            let response = try await client.execute(uri: "/reach/example.social/@ann", method: .get)
+            #expect(response.status == .badRequest)
+            #expect(response.text.contains("a profile, not a post"))
+        }
+    }
+
+    @Test func pageWithoutActivityPubIsRefused() async throws {
+        let harness = Harness()
+        harness.activityPub.add("https://example.com/news/1", page: nil)
+        try await harness.test { client in
+            let response = try await client.execute(uri: "/reach/example.com/news/1", method: .get)
+            #expect(response.status == .badRequest)
+            #expect(response.text.contains("example.com didn't return a Fediverse post"))
+        }
+    }
+}
+
+@Suite struct ActorTests {
+    static let base = "https://mastodometer.via.sc"
+
+    @Test func servesActorAndWebFingerWithKey() async throws {
+        let harness = Harness(actor: AppActor(base: Self.base, publicKeyPEM: "-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----"))
+        try await harness.test { client in
+            let actor = try await client.execute(uri: "/actor", method: .get)
+            #expect(actor.status == .ok)
+            #expect(actor.headers[.contentType] == "application/activity+json")
+            let document = try JSONValue.decode(Data(actor.text.utf8))
+            #expect(document["id"]?.string == "\(Self.base)/actor")
+            #expect(document["publicKey"]?["id"]?.string == "\(Self.base)/actor#main-key")
+            #expect(document["publicKey"]?["owner"]?.string == "\(Self.base)/actor")
+
+            let finger = try await client.execute(
+                uri: "/.well-known/webfinger?resource=acct:mastodometer@mastodometer.via.sc",
+                method: .get
+            )
+            #expect(finger.status == .ok)
+            let links = try JSONValue.decode(Data(finger.text.utf8))["links"]?.list ?? []
+            #expect(links.first?["href"]?.string == "\(Self.base)/actor")
+
+            let other = try await client.execute(uri: "/.well-known/webfinger?resource=acct:sean@scoat.es", method: .get)
+            #expect(other.status == .notFound)
+
+            let inbox = try await client.execute(uri: "/actor/inbox", method: .post)
+            #expect(inbox.status == .accepted)
+        }
+    }
+
+    @Test func noActorWithoutKey() async throws {
+        try await Harness().test { client in
+            let response = try await client.execute(uri: "/actor", method: .get)
+            #expect(response.status == .notFound)
         }
     }
 }

@@ -29,6 +29,14 @@ public struct AppConfig: Sendable {
     /// HMAC key for hashing client addresses in rate-limit keys. Empty means a
     /// random key per process.
     public var rateSalt: String
+    /// The app's public base URL, without a trailing slash. The ActivityPub
+    /// actor's ID and key ID are under it.
+    public var publicURL: String
+    /// SSM SecureString parameter holding the actor's PEM private key.
+    public var actorKeyParameter: String?
+    /// A file holding the actor's PEM private key, for local runs. Used
+    /// instead of `actorKeyParameter` when both are set.
+    public var actorKeyFile: String?
 
     public init(
         tableName: String? = nil,
@@ -42,7 +50,10 @@ public struct AppConfig: Sendable {
         freshPerWindow: Int = 10,
         totalPerWindow: Int = 60,
         rateWindowSeconds: Int = 600,
-        rateSalt: String = ""
+        rateSalt: String = "",
+        publicURL: String = "http://127.0.0.1:8080",
+        actorKeyParameter: String? = nil,
+        actorKeyFile: String? = nil
     ) {
         self.tableName = tableName
         self.awsRegion = awsRegion
@@ -56,11 +67,16 @@ public struct AppConfig: Sendable {
         self.totalPerWindow = totalPerWindow
         self.rateWindowSeconds = rateWindowSeconds
         self.rateSalt = rateSalt
+        self.publicURL = publicURL.hasSuffix("/") ? String(publicURL.dropLast()) : publicURL
+        self.actorKeyParameter = actorKeyParameter
+        self.actorKeyFile = actorKeyFile
     }
 
     public init(reader: ConfigReader) {
         let defaults = AppConfig()
         let table = reader.string(forKey: "table.name")
+        let keyParameter = reader.string(forKey: "actor.key.parameter")
+        let keyFile = reader.string(forKey: "actor.key.file")
         self.init(
             tableName: (table?.isEmpty ?? true) ? nil : table,
             awsRegion: reader.string(forKey: "aws.region", default: defaults.awsRegion),
@@ -73,7 +89,10 @@ public struct AppConfig: Sendable {
             freshPerWindow: reader.int(forKey: "rate.fresh.perWindow", default: defaults.freshPerWindow),
             totalPerWindow: reader.int(forKey: "rate.total.perWindow", default: defaults.totalPerWindow),
             rateWindowSeconds: max(reader.int(forKey: "rate.window", default: defaults.rateWindowSeconds), 1),
-            rateSalt: reader.string(forKey: "rate.salt", isSecret: true, default: defaults.rateSalt)
+            rateSalt: reader.string(forKey: "rate.salt", isSecret: true, default: defaults.rateSalt),
+            publicURL: reader.string(forKey: "public.url", default: defaults.publicURL),
+            actorKeyParameter: (keyParameter?.isEmpty ?? true) ? nil : keyParameter,
+            actorKeyFile: (keyFile?.isEmpty ?? true) ? nil : keyFile
         )
     }
 

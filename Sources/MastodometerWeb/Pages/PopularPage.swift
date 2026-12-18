@@ -92,29 +92,32 @@ struct PopularForm: HTML, Sendable {
                     .required
                 )
             }
-            div(.class("field-row")) {
-                div(.class("field")) {
-                    label(.for("limit")) { "Recent posts to look at" }
-                    input(
-                        .type(.number),
-                        .id("limit"),
-                        .name("limit"),
-                        .value(String(options.limit)),
-                        .min(1),
-                        .max(maxLimit),
-                        .step(1),
-                        .custom(name: "aria-describedby", value: "limit-hint")
-                    )
-                    p(.class("hint"), .id("limit-hint")) { "1 to \(maxLimit). Boosts of other people's posts aren't included." }
-                }
-                div(.class("field")) {
-                    label(.for("sort")) { "Sort by" }
-                    select(.id("sort"), .name("sort")) {
-                        for sort in PopularSort.allCases {
-                            if sort == options.sort {
-                                option(.value(sort.rawValue), .selected) { sort.label }
-                            } else {
-                                option(.value(sort.rawValue)) { sort.label }
+            details(attributes: Options.attributes(open: options.sort != .boosts || options.limit != PopularOptions.defaultLimit(max: maxLimit))) {
+                summary { "Options" }
+                div(.class("field-row")) {
+                    div(.class("field")) {
+                        label(.for("limit")) { "Recent posts to look at" }
+                        input(
+                            .type(.number),
+                            .id("limit"),
+                            .name("limit"),
+                            .value(String(options.limit)),
+                            .min(1),
+                            .max(maxLimit),
+                            .step(1),
+                            .custom(name: "aria-describedby", value: "limit-hint")
+                        )
+                        p(.class("hint"), .id("limit-hint")) { "1 to \(maxLimit). Boosts of other people's posts aren't included." }
+                    }
+                    div(.class("field")) {
+                        label(.for("sort")) { "Sort by" }
+                        select(.id("sort"), .name("sort")) {
+                            for sort in PopularSort.allCases {
+                                if sort == options.sort {
+                                    option(.value(sort.rawValue), .selected) { sort.label }
+                                } else {
+                                    option(.value(sort.rawValue)) { sort.label }
+                                }
                             }
                         }
                     }

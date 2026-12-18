@@ -41,14 +41,26 @@ public struct Served<Snapshot: Sendable>: Sendable {
 /// deadline, purge opted-out accounts, archive, cache.
 public struct Mastodometer: Sendable {
     public let api: any MastodonAPI
+    public let activityPub: any ActivityPubAPI
+    /// Nil when there's no actor key; `/actor` is then a 404.
+    public let actor: AppActor?
     public let config: AppConfig
     public let logger: Logger
     let cache: ResultCache
     let limiter: RateLimiter
     let archive: Archive
 
-    public init(api: any MastodonAPI, store: any Store, config: AppConfig, logger: Logger) {
+    public init(
+        api: any MastodonAPI,
+        activityPub: any ActivityPubAPI,
+        actor: AppActor?,
+        store: any Store,
+        config: AppConfig,
+        logger: Logger
+    ) {
         self.api = api
+        self.activityPub = activityPub
+        self.actor = actor
         self.config = config
         self.logger = logger
         self.cache = ResultCache(store: store, logger: logger)
@@ -63,14 +75,15 @@ public struct Mastodometer: Sendable {
         self.archive = Archive(store: store, logger: logger)
     }
 
-    public func reach(_ reference: StatusReference, client: String) async throws(AppError) -> Served<ReachSnapshot> {
+    public func reach(_ post: PostURL, client: String) async throws(AppError) -> Served<ReachSnapshot> {
         let served = try await serve(
-            key: ResultCache.reachKey(reference),
+            key: ResultCache.reachKey(post),
             ttl: config.reachCacheTTL,
             client: client,
             fetch: { deadline in
                 try await Lookups.reach(
-                    reference,
+                    post,
+                    activityPub: activityPub,
                     api: api,
                     maxBoosterPages: config.boosterPages,
                     deadline: deadline,
@@ -80,8 +93,13 @@ public struct Mastodometer: Sendable {
             completeness: \.completeness,
             record: { snapshot, now in await archive.record(snapshot, now: now) }
         )
-        // Checked after the cache too, since the cache key is the ID alone.
-        if let expected = reference.expectedHandle, served.snapshot.authorHandle.lowercased() != expected {
+        // A Mastodon URL names the author, so a cut-off ID that names someone
+        // else's post can be caught. Checked after the cache too.
+        if
+            let reference = try? StatusReference(url: post.url),
+            let expected = reference.expectedHandle,
+            served.snapshot.authorHandle.lowercased() != expected
+        {
             logger.debug("author mismatch", metadata: ["expected": "\(expected)", "id": "\(reference.statusID)"])
             throw .authorMismatch(user: reference.user ?? expected, host: reference.host, statusID: reference.statusID)
         }
@@ -135,6 +153,8 @@ public struct Mastodometer: Sendable {
             throw .optedOut(handle: error.handle)
         } catch let error as MastodonError {
             throw Self.appError(error)
+        } catch let error as ResolveError {
+            throw Self.appError(error)
         } catch {
             logger.error("lookup failed", metadata: ["error": "\(error)"])
             throw .upstream(String(describing: error))
@@ -155,11 +175,24 @@ public struct Mastodometer: Sendable {
             case .timedOut:
                 .timedOut
             case .httpStatus(let code):
-                .upstream("The instance answered with HTTP \(code).")
+                .upstream("The server answered with HTTP \(code).")
             case .unreachable:
-                .upstream("The instance couldn't be reached.")
+                .upstream("The server couldn't be reached.")
             case .invalidResponse:
-                .upstream("The instance's response wasn't the Mastodon API response expected.")
+                .upstream("The server's response wasn't what was expected.")
+            case .disallowedHost(let host):
+                .badInput("\(host) isn't a public server address.")
+        }
+    }
+
+    static func appError(_ error: ResolveError) -> AppError {
+        switch error {
+            case .profile:
+                .badInput("That's a profile, not a post. Use the popular-posts form for an account.")
+            case .notAPost(let type):
+                .badInput("That URL is \(type.isEmpty ? "something other than a post" : "a \(type), not a post").")
+            case .noActivityPub(let host):
+                .badInput("\(host) didn't return a Fediverse post for that URL.")
         }
     }
 }

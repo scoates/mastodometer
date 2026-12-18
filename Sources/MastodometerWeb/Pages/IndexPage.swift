@@ -24,38 +24,48 @@ struct ReachForm: HTML, Sendable {
                     .required
                 )
             }
-            div(.class("field-row")) {
-                div(.class("field")) {
-                    label(.for("overlap")) { "Audience overlap" }
-                    input(
-                        .type(.number),
-                        .id("overlap"),
-                        .name("overlap"),
-                        .value(String(parameters.overlap)),
-                        .min(0),
-                        .max(1),
-                        .step(0.05),
-                        .custom(name: "aria-describedby", value: "overlap-hint")
-                    )
-                    p(.class("hint"), .id("overlap-hint")) { "0 to 1. The share of a booster's followers who already saw the post." }
-                }
-                div(.class("field")) {
-                    label(.for("decay")) { "Per-boost decay" }
-                    input(
-                        .type(.number),
-                        .id("decay"),
-                        .name("decay"),
-                        .value(String(parameters.decayRate)),
-                        .min(0),
-                        .max(1),
-                        .step(0.01),
-                        .custom(name: "aria-describedby", value: "decay-hint")
-                    )
-                    p(.class("hint"), .id("decay-hint")) { "0 to 1. Each later booster counts this much less than the one before." }
+            details(attributes: Options.attributes(open: parameters != .default)) {
+                summary { "Options" }
+                div(.class("field-row")) {
+                    div(.class("field")) {
+                        label(.for("overlap")) { "Audience overlap" }
+                        input(
+                            .type(.number),
+                            .id("overlap"),
+                            .name("overlap"),
+                            .value(String(parameters.overlap)),
+                            .min(0),
+                            .max(1),
+                            .step(0.05),
+                            .custom(name: "aria-describedby", value: "overlap-hint")
+                        )
+                        p(.class("hint"), .id("overlap-hint")) { "0 to 1. The share of a booster's followers who already saw the post." }
+                    }
+                    div(.class("field")) {
+                        label(.for("decay")) { "Per-boost decay" }
+                        input(
+                            .type(.number),
+                            .id("decay"),
+                            .name("decay"),
+                            .value(String(parameters.decayRate)),
+                            .min(0),
+                            .max(1),
+                            .step(0.01),
+                            .custom(name: "aria-describedby", value: "decay-hint")
+                        )
+                        p(.class("hint"), .id("decay-hint")) { "0 to 1. Each later booster counts this much less than the one before." }
+                    }
                 }
             }
             button(.type(.submit)) { "Estimate reach" }
         }
+    }
+}
+
+/// Attributes for a form's collapsible options section.
+enum Options {
+    static func attributes(open: Bool) -> [HTMLAttribute<HTMLTag.details>] {
+        open ? [.class("options"), .custom(name: "open", value: "")] : [.class("options")]
     }
 }
 
@@ -66,7 +76,7 @@ struct IndexPage: HTML, Sendable {
     var body: some HTML {
         Layout(title: "Mastodometer", paths: paths, noindex: false) {
             p(.class("lede")) {
-                "Estimate how many people saw a Mastodon post, or find an account's most favourited and boosted recent posts."
+                "Estimate how many people saw a Fediverse post, or find an account's most favourited and boosted recent posts."
             }
             ReachForm(action: paths.reach)
             PopularForm(action: paths.popular, maxLimit: maxPopular)

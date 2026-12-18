@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import _CryptoExtras
 @testable import MastodometerCore
 
 @Suite struct StatusReferenceTests {
@@ -23,6 +24,12 @@ import Testing
     @Test func lowercasesHost() throws {
         let ref = try StatusReference(url: "https://Scoat.ES/@sean/1")
         #expect(ref.host == "scoat.es")
+    }
+
+    @Test func parsesAkkomaNoticeURL() throws {
+        let ref = try StatusReference(url: "https://akko.wtf/notice/BDa4EOoYHXegbRh9Au")
+        #expect(ref == StatusReference(host: "akko.wtf", statusID: "BDa4EOoYHXegbRh9Au", user: nil))
+        #expect(ref.expectedHandle == nil)
     }
 
     @Test(arguments: [
@@ -242,5 +249,140 @@ import Testing
 
     @Test func collapsesBlankLines() {
         #expect(HTMLText.strip("<p>a</p><p></p><p>b</p>") == "a\n\nb")
+    }
+}
+
+@Suite struct PostURLTests {
+    @Test func acceptsAnyHTTPSPage() throws {
+        let url = "https://flipboard.com/@cbcnews/top-stories-01r3k2ttz/-/a-CosOGIKhSeSLuXzgpmcoZA%3Aa%3A107108217-%2F0"
+        let post = try PostURL(url: url)
+        #expect(post.host == "flipboard.com")
+        #expect(post.url == url)
+    }
+
+    @Test(arguments: [
+        "http://scoat.es/@sean/1",
+        "https://127.0.0.1/@a/1",
+        "https://localhost/@a/1",
+        "https://scoat.es:8443/@a/1",
+        "https://user@scoat.es/@a/1",
+        "https://scoat.es/@a/1#top",
+        "not a url",
+    ])
+    func rejects(url: String) {
+        #expect(throws: MastodonURLError.self) {
+            try PostURL(url: url)
+        }
+    }
+}
+
+/// draft-cavage-http-signatures-12, appendix C.2 ("Basic Test").
+@Suite struct HTTPSignatureTests {
+    static let testKey = """
+        -----BEGIN RSA PRIVATE KEY-----
+        MIICXgIBAAKBgQDCFENGw33yGihy92pDjZQhl0C36rPJj+CvfSC8+q28hxA161QF
+        NUd13wuCTUcq0Qd2qsBe/2hFyc2DCJJg0h1L78+6Z4UMR7EOcpfdUE9Hf3m/hs+F
+        UR45uBJeDK1HSFHD8bHKD6kv8FPGfJTotc+2xjJwoYi+1hqp1fIekaxsyQIDAQAB
+        AoGBAJR8ZkCUvx5kzv+utdl7T5MnordT1TvoXXJGXK7ZZ+UuvMNUCdN2QPc4sBiA
+        QWvLw1cSKt5DsKZ8UETpYPy8pPYnnDEz2dDYiaew9+xEpubyeW2oH4Zx71wqBtOK
+        kqwrXa/pzdpiucRRjk6vE6YY7EBBs/g7uanVpGibOVAEsqH1AkEA7DkjVH28WDUg
+        f1nqvfn2Kj6CT7nIcE3jGJsZZ7zlZmBmHFDONMLUrXR/Zm3pR5m0tCmBqa5RK95u
+        412jt1dPIwJBANJT3v8pnkth48bQo/fKel6uEYyboRtA5/uHuHkZ6FQF7OUkGogc
+        mSJluOdc5t6hI1VsLn0QZEjQZMEOWr+wKSMCQQCC4kXJEsHAve77oP6HtG/IiEn7
+        kpyUXRNvFsDE0czpJJBvL/aRFUJxuRK91jhjC68sA7NsKMGg5OXb5I5Jj36xAkEA
+        gIT7aFOYBFwGgQAQkWNKLvySgKbAZRTeLBacpHMuQdl1DfdntvAyqpAZ0lY0RKmW
+        G6aFKaqQfOXKCyWoUiVknQJAXrlgySFci/2ueKlIE1QqIiLSZ8V8OlpFLRnb1pzI
+        7U1yQXnTAEFYM560yJlzUpOb1V4cScGd365tiSMvxLOvTA==
+        -----END RSA PRIVATE KEY-----
+        """
+
+    @Test func matchesDraftBasicTest() throws {
+        // The draft's key is 1024 bits, below what `HTTPSigner(pem:)` accepts.
+        let key = try _RSA.Signing.PrivateKey(unsafePEMRepresentation: Self.testKey)
+        let signer = HTTPSigner(keyID: "Test", key: key)
+        let headers = try signer.sign(
+            method: "POST",
+            target: "/foo?param=value&pet=dog",
+            host: "example.com",
+            date: Date(timeIntervalSince1970: 1_388_957_500)
+        )
+        #expect(headers.date == "Sun, 05 Jan 2014 21:31:40 GMT")
+        let expected = "qdx+H7PHHDZgy4y/Ahn9Tny9V3GP6YgBPyUXMmoxWtLbHpUnXS2mg2+SbrQDMCJypxBLSPQR2aAjn7ndmw2iicw3HMbe8VfEdKFYRqzic+efkb3nndiv/x1xSHDJWeSWkx3ButlYSuBskLu6kd9Fswtemr3lgdDEmn04swr2Os0="
+        #expect(headers.signature == #"keyId="Test",algorithm="rsa-sha256",headers="(request-target) host date",signature="\#(expected)""#)
+    }
+
+    @Test func refusesShortKeysFromPEM() {
+        #expect(throws: (any Error).self) {
+            try HTTPSigner(keyID: "Test", pem: Self.testKey)
+        }
+    }
+}
+
+/// Fixtures trimmed from real responses (December 2026).
+@Suite struct ActivityPubParsingTests {
+    static func json(_ text: String) throws -> JSONValue {
+        try JSONValue.decode(Data(text.utf8))
+    }
+
+    @Test func findsAlternateLinkInFlipboardPage() {
+        let html = #"<head><link rel="canonical" href="https://flipboard.com/x"/><link href="https://flipboard.com/users/cbcnews/statuses/CosOGIKhSeSLuXzgpmcoZA:a:107108217" rel="alternate" type="application/activity+json"/></head>"#
+        #expect(ActivityPub.alternateLink(inHTML: html) == "https://flipboard.com/users/cbcnews/statuses/CosOGIKhSeSLuXzgpmcoZA:a:107108217")
+    }
+
+    @Test func ignoresOtherAlternates() {
+        let html = #"<link rel='alternate' type='application/rss+xml' href='/feed'><LINK REL=alternate TYPE='application/ld+json; profile="https://www.w3.org/ns/activitystreams"' HREF='/objects/1?a=1&amp;b=2'>"#
+        #expect(ActivityPub.alternateLink(inHTML: html) == "/objects/1?a=1&b=2")
+    }
+
+    @Test func readsMastodonNote() throws {
+        let note = try APPost(Self.json("""
+            {"id":"https://scoat.es/users/sean/statuses/117560590615911138","type":"Note",
+            "url":"https://scoat.es/@sean/117560590615911138","attributedTo":"https://scoat.es/users/sean",
+            "likes":{"id":"https://scoat.es/users/sean/statuses/117560590615911138/likes","type":"Collection","totalItems":25},
+            "shares":{"id":"https://scoat.es/users/sean/statuses/117560590615911138/shares","type":"Collection","totalItems":10},
+            "published":"2026-11-04T22:44:14Z","summary":null,"sensitive":false,"content":"<p>MeshCoCo</p>",
+            "attachment":[{"type":"Document","mediaType":"image/jpeg",
+            "url":"https://cdn.masto.host/scoates/media_attachments/files/117/560/590/495/133/349/original/5256707e64116157.jpeg",
+            "name":"MeshCoCo: a Tandy Color Computer 3"}]}
+            """))
+        #expect(note.url == "https://scoat.es/@sean/117560590615911138")
+        #expect(note.attributedTo == "https://scoat.es/users/sean")
+        #expect(note.shares == .known(10))
+        #expect(note.likes == .known(25))
+        #expect(note.summary == "")
+        #expect(note.media.first?.kind == .image)
+        #expect(note.media.first?.description == "MeshCoCo: a Tandy Color Computer 3")
+    }
+
+    @Test func unwrapsCreateAndPicksPersonAuthor() throws {
+        let note = try APPost(Self.json("""
+            {"type":"Create","object":{"id":"https://video.example/videos/1","type":"Video",
+            "attributedTo":[{"type":"Group","id":"https://video.example/c/chan"},{"type":"Person","id":"https://video.example/a/ann"}],
+            "url":[{"type":"Link","mediaType":"video/mp4","href":"https://video.example/1.mp4"},{"type":"Link","mediaType":"text/html","href":"https://video.example/w/1"}],
+            "contentMap":{"en":"<p>hello</p>"},"shares":"https://video.example/videos/1/shares"}}
+            """))
+        #expect(note.attributedTo == "https://video.example/a/ann")
+        #expect(note.url == "https://video.example/w/1")
+        #expect(note.content == "<p>hello</p>")
+        #expect(note.shares == .link("https://video.example/videos/1/shares"))
+    }
+
+    @Test func actorIsNotAPost() throws {
+        let person = try Self.json(#"{"type":"Person","id":"https://flipboard.com/users/cbcnews","preferredUsername":"cbcnews"}"#)
+        #expect(throws: ResolveError.profile) {
+            try APPost(person)
+        }
+        let actor = try APActor(person)
+        #expect(actor.handle == "cbcnews@flipboard.com")
+    }
+
+    @Test func readsActorFieldsAndOptOut() throws {
+        let actor = try APActor(Self.json("""
+            {"type":"Person","id":"https://scoat.es/users/sean","preferredUsername":"sean","indexable":false,
+            "followers":"https://scoat.es/users/sean/followers",
+            "attachment":[{"type":"PropertyValue","name":"bots","value":"<p>#NoBot</p>"}]}
+            """))
+        #expect(actor.followers == .link("https://scoat.es/users/sean/followers"))
+        #expect(OptOut.classify(actor) == .hard)
     }
 }

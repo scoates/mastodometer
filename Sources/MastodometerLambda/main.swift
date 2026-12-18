@@ -6,7 +6,7 @@ import MastodometerWeb
 // Lambda entry point, invoked through an API Gateway HTTP API (payload format 2.0).
 let logger = Bootstrap.logger(label: "mastodometer")
 let httpClient = MastodonHTTPClient.makeHTTPClient()
-let app = Bootstrap.makeApp(config: AppConfig.fromEnvironment(), httpClient: httpClient, logger: logger)
+let app = await Bootstrap.makeApp(config: AppConfig.fromEnvironment(), httpClient: httpClient, logger: logger)
 let responder: ContextAdapter<BasicLambdaRequestContext<APIGatewayV2Request>> = AppRouter.responder(app: app) {
     $0.event.context.http.sourceIp
 }

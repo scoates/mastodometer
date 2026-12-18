@@ -21,6 +21,19 @@ public enum OptOut: Sendable, Equatable {
         return .none
     }
 
+    /// The same rules for an ActivityPub actor. Mastodon's `noindex` isn't in
+    /// actor documents, so only the tags and the indexing flags apply.
+    public static func classify(_ actor: APActor) -> OptOut {
+        let texts = [actor.summary] + actor.fields.map(\.value)
+        if texts.contains(where: { containsNoBotTag(HTMLText.strip($0)) }) {
+            return .hard
+        }
+        if actor.indexable == false || actor.discoverable == false {
+            return .storageOnly
+        }
+        return .none
+    }
+
     public var allowsProcessing: Bool {
         self != .hard
     }

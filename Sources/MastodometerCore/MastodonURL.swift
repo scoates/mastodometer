@@ -1,6 +1,35 @@
 import Foundation
 
-/// A post on a Mastodon instance, parsed from its public URL.
+/// A post URL on any server: https, on a public host. What it points at is
+/// only known once it's fetched.
+public struct PostURL: Sendable, Hashable {
+    /// Longer URLs are refused; the URL is part of the cache key.
+    static let maxLength = 1024
+
+    public let url: String
+    public let host: String
+
+    public init(url: String) throws(MastodonURLError) {
+        let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard
+            trimmed.utf8.count <= Self.maxLength,
+            let components = URLComponents(string: trimmed),
+            components.scheme == "https",
+            components.port == nil,
+            components.user == nil,
+            components.fragment == nil,
+            let host = components.host,
+            !host.isEmpty
+        else {
+            throw .unparseable(trimmed)
+        }
+        self.host = try MastodonHost.validated(host)
+        self.url = trimmed
+    }
+}
+
+/// A post as the Mastodon client API names it: a host and the post's API ID.
+/// Mastodon, Akkoma and Pleroma serve that API.
 public struct StatusReference: Sendable, Hashable {
     public let host: String
     public let statusID: String
@@ -15,15 +44,16 @@ public struct StatusReference: Sendable, Hashable {
         self.user = user
     }
 
-    /// Parses `https://<host>/@<user>/<id>` or `https://<host>/users/<user>/statuses/<id>`.
+    /// Parses `https://<host>/@<user>/<id>` or `https://<host>/users/<user>/statuses/<id>`
+    /// (Mastodon, numeric IDs) and `https://<host>/notice/<id>` (Akkoma and Pleroma).
     public init(url: String) throws(MastodonURLError) {
         let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
-        let pattern = /^https:\/\/([^\/]+)\/(?:@([^\/]+)|users\/([^\/]+)\/statuses)\/(\d+)\/?$/
-        guard let match = trimmed.wholeMatch(of: pattern) else {
+        let pattern = /^https:\/\/([^\/]+)\/(?:(?:@([^\/]+)|users\/([^\/]+)\/statuses)\/(\d+)|notice\/([A-Za-z0-9]+))\/?$/
+        guard let match = trimmed.wholeMatch(of: pattern), let id = match.4 ?? match.5 else {
             throw .unparseable(trimmed)
         }
         self.host = try MastodonHost.validated(String(match.1))
-        self.statusID = String(match.4)
+        self.statusID = String(id)
         self.user = (match.2 ?? match.3).map(String.init)
     }
 

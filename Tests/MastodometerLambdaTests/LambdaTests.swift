@@ -6,6 +6,14 @@ import Testing
 @testable import MastodometerCore
 @testable import MastodometerWeb
 
+/// A server that answers every ActivityPub fetch with 401, so lookups use
+/// the Mastodon API.
+struct NoActivityPub: ActivityPubAPI {
+    func fetch(_ url: String, deadline: Deadline) async throws(MastodonError) -> APFetched {
+        throw .httpStatus(401)
+    }
+}
+
 struct OnePost: MastodonAPI {
     let post = Status(
         id: "111",
@@ -37,7 +45,7 @@ struct OnePost: MastodonAPI {
     /// in-memory store.
     @Test func servesPagesAndRateLimitsBySourceIP() async throws {
         let store = MemoryStore()
-        let app = Mastodometer(api: OnePost(), store: store, config: AppConfig(rateSalt: "test"), logger: Logger(label: "test"))
+        let app = Mastodometer(api: OnePost(), activityPub: NoActivityPub(), actor: nil, store: store, config: AppConfig(rateSalt: "test"), logger: Logger(label: "test"))
         let responder: ContextAdapter<BasicLambdaRequestContext<APIGatewayV2Request>> = AppRouter.responder(app: app) {
             $0.event.context.http.sourceIp
         }

@@ -14,6 +14,10 @@ import MastodometerCore
 ///   quotesCount, createdAt
 /// - `STATUS#<host>#<id>` / `BOOST#<booster>`
 ///
+/// `<id>` is the post's Mastodon API ID, or its ActivityPub ID (a URL) for a
+/// post from a server without that API. Counts a server doesn't report are
+/// left out.
+///
 /// Each boost is written from both accounts' sides so either one can be purged
 /// with a partition query. Every item carries `schema`, so a later version can
 /// tell old items from new ones without rewriting the table.
@@ -142,11 +146,13 @@ struct Archive: Sendable {
         return keys
     }
 
-    func profile(handle: String, followers: Int, seen: Int) -> StoreItem {
-        StoreItem(
-            key: StoreKey(pk: Self.accountPK(handle), sk: "PROFILE"),
-            attributes: ["handle": .string(handle), "followersCount": .number(followers), "lastSeen": .number(seen)]
-        )
+    /// `followers` is nil when the server hides the count; it's left out.
+    func profile(handle: String, followers: Int?, seen: Int) -> StoreItem {
+        var attributes: [String: StoreValue] = ["handle": .string(handle), "lastSeen": .number(seen)]
+        if let followers {
+            attributes["followersCount"] = .number(followers)
+        }
+        return StoreItem(key: StoreKey(pk: Self.accountPK(handle), sk: "PROFILE"), attributes: attributes)
     }
 
     func authored(author: String, host: String, id: String) -> StoreItem {
@@ -159,7 +165,7 @@ struct Archive: Sendable {
     func statusMeta(
         pk: String,
         author: String,
-        reblogsCount: Int,
+        reblogsCount: Int?,
         favouritesCount: Int? = nil,
         quotesCount: Int?,
         createdAt: String,
@@ -167,10 +173,12 @@ struct Archive: Sendable {
     ) -> StoreItem {
         var attributes: [String: StoreValue] = [
             "author": .string(author),
-            "reblogsCount": .number(reblogsCount),
             "createdAt": .string(createdAt),
             "fetchedAt": .number(seen),
         ]
+        if let reblogsCount {
+            attributes["reblogsCount"] = .number(reblogsCount)
+        }
         if let favouritesCount {
             attributes["favouritesCount"] = .number(favouritesCount)
         }

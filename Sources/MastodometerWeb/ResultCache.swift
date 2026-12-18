@@ -8,8 +8,8 @@ struct ResultCache: Sendable {
     let store: any Store
     let logger: Logger
 
-    static func reachKey(_ reference: StatusReference) -> StoreKey {
-        StoreKey(pk: "CACHE#reach#\(reference.host)#\(reference.statusID)", sk: "RESULT")
+    static func reachKey(_ post: PostURL) -> StoreKey {
+        StoreKey(pk: "CACHE#reach#\(post.url)", sk: "RESULT")
     }
 
     static func popularKey(_ reference: AccountReference) -> StoreKey {

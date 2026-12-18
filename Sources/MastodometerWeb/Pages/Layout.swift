@@ -34,7 +34,7 @@ struct Layout<Content: HTML & Sendable>: HTMLDocument, Sendable {
     var body: some HTML {
         header(.class("site-header")) {
             a(.href(paths.home), .class("brand")) { "Mastodometer" }
-            span(.class("tagline")) { "Reach and popularity for Mastodon posts" }
+            span(.class("tagline")) { "Reach and popularity for Fediverse posts" }
         }
         main {
             content
@@ -128,6 +128,9 @@ enum Stylesheet {
         .reach-form { margin-top: 2rem; padding: 1.1rem; background: var(--surface); border: 1px solid var(--line); border-radius: 0.6rem; }
         .reach-form h2 { margin-top: 0; }
         .field { margin-bottom: 0.9rem; }
+        .options { margin-bottom: 0.9rem; }
+        .options > summary { cursor: pointer; color: var(--accent); }
+        .options[open] > summary { margin-bottom: 0.6rem; }
         .field-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 0 1rem; }
         label { display: block; font-weight: 600; font-size: 0.95rem; margin-bottom: 0.3rem; }
         input, select { font: inherit; color: inherit; width: 100%; height: 2.6rem; margin: 0; padding: 0 0.6rem; background: var(--bg); border: 1px solid var(--line); border-radius: 0.4rem; }
@@ -160,7 +163,7 @@ enum Format {
         return value < 0 ? "-" + grouped : grouped
     }
 
-    /// `2025-10-21 15:50 UTC` from Mastodon's `2025-10-21T15:50:12.000Z`.
+    /// `2025-10-21 15:50 UTC` from `2025-10-21T15:50:12.000Z` or `2025-10-21T15:50:12Z`.
     static func timestamp(_ iso: String) -> String {
         guard iso.count >= 16 else {
             return iso

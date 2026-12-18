@@ -32,6 +32,8 @@ let package = Package(
                 .product(name: "Logging", package: "swift-log"),
                 .product(name: "NIOCore", package: "swift-nio"),
                 .product(name: "NIOHTTP1", package: "swift-nio"),
+                .product(name: "Crypto", package: "swift-crypto"),
+                .product(name: "_CryptoExtras", package: "swift-crypto"),
             ]
         ),
         .target(
@@ -44,6 +46,7 @@ let package = Package(
                 .product(name: "Elementary", package: "elementary"),
                 .product(name: "Configuration", package: "swift-configuration"),
                 .product(name: "SotoDynamoDB", package: "soto"),
+                .product(name: "SotoSSM", package: "soto"),
                 .product(name: "Crypto", package: "swift-crypto"),
                 .product(name: "HTTPTypes", package: "swift-http-types"),
                 .product(name: "AsyncHTTPClient", package: "async-http-client"),
