@@ -138,7 +138,7 @@ public struct PageController: Sendable {
 
     static func redirect(_ location: String, context: Context) -> Response {
         context.logger.debug("redirect", metadata: ["location": "\(location)"])
-        return Response(status: .movedPermanently, headers: [.location: location])
+        return Response(status: .seeOther, headers: [.location: location])
     }
 
     @GET("/robots.txt")

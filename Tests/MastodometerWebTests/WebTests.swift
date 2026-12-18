@@ -559,7 +559,7 @@ let reachPath = "/reach/scoat.es/@sean/111"
                 uri: "/reach?url=https%3A%2F%2Fscoat.es%2F%40sean%2F111&overlap=0.6&decay=0.9",
                 method: .get
             )
-            #expect(response.status == .movedPermanently)
+            #expect(response.status == .seeOther)
             #expect(response.headers[.location] == "/reach/scoat.es/@sean/111?decay=0.9")
         }
         #expect(harness.stub.calls == 0)

@@ -4,7 +4,7 @@
 template-file-path: deploy/template.yaml
 parameters:
   CodeS3Bucket: "mastodometer-bootstrap-artifactbucket-bzxgnktyvfii"
-  CodeS3Key: "lambda/mastodometer-d62fb675dd8843bd.zip"
+  CodeS3Key: "lambda/mastodometer-fdc96dcfb8ac84c7.zip"
   DomainName: mastodometer.via.sc
   CertificateArn: arn:aws:acm:ca-central-1:515054641689:certificate/0368dd31-9f48-409d-b389-0197769de32f
   HostedZoneId: Z09911543A1Y0ASS2ZN4M
