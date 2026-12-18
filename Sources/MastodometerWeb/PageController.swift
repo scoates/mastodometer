@@ -21,7 +21,7 @@ public struct PageController: Sendable {
 
     @GET("/")
     @Sendable func index(request: Request, context: Context) async throws -> Response {
-        HTMLResponse { IndexPage(paths: Self.paths, maxPopular: app.config.popularMax) }
+        HTMLResponse { IndexPage(paths: Self.paths, maxPopular: app.config.popularBrowserMax) }
             .response(from: request, context: context)
     }
 
@@ -72,21 +72,37 @@ public struct PageController: Sendable {
     @Sendable func popular(request: Request, context: Context) async throws -> Response {
         let query = request.uri.queryParameters
         let url = Links.normalized(query.get("url") ?? "")
-        let options = popularOptions(request)
+        let serverFetch = Self.isServerFetch(request)
+        let options = popularOptions(request, serverFetch: serverFetch)
         if Links.pathForm(url) != nil, (try? AccountReference(url: url)) != nil {
-            let target = Links.popular(Self.paths.popular, url: url, options: options, defaultLimit: defaultPopularLimit)
+            let target = Links.popular(
+                Self.paths.popular,
+                url: url,
+                options: options,
+                defaultLimit: popularDefaultLimit(serverFetch: serverFetch),
+                serverFetch: serverFetch
+            )
             return Self.redirect(target, context: context)
         }
-        return await renderPopular(url: url, options: options, request: request, context: context)
+        return await renderPopular(url: url, options: options, serverFetch: serverFetch, request: request, context: context)
     }
 
     /// `/popular/<profile URL without https://>`. Registered in `AppRouter`.
     @Sendable func popularFromPath(request: Request, context: Context) async throws -> Response {
         let url = Links.url(fromPath: request.uri.path, base: Self.paths.popular) ?? ""
-        return await renderPopular(url: url, options: popularOptions(request), request: request, context: context)
+        let serverFetch = Self.isServerFetch(request)
+        return await renderPopular(
+            url: url,
+            options: popularOptions(request, serverFetch: serverFetch),
+            serverFetch: serverFetch,
+            request: request,
+            context: context
+        )
     }
 
-    func renderPopular(url: String, options: PopularOptions, request: Request, context: Context) async -> Response {
+    /// The page whose posts the visitor's browser fetches, or with
+    /// `serverFetch` (visitors without JavaScript) the page this site fetches.
+    func renderPopular(url: String, options: PopularOptions, serverFetch: Bool, request: Request, context: Context) async -> Response {
         context.logger.debug("popular request", metadata: ["url": "\(url)", "limit": "\(options.limit)", "sort": "\(options.sort)"])
         do {
             let reference: AccountReference
@@ -94,6 +110,35 @@ public struct PageController: Sendable {
                 reference = try AccountReference(url: url)
             } catch {
                 throw AppError.badInput(Self.describe(error, expecting: "a profile URL like https://scoat.es/@sean"))
+            }
+            guard serverFetch else {
+                let served = try await app.account(reference, client: Self.client(context))
+                // The browser's default limit means "as many as allowed", which
+                // for the server-fetched page is its own default.
+                var serverOptions = options
+                serverOptions.limit =
+                    options.limit == popularDefaultLimit(serverFetch: false)
+                    ? popularDefaultLimit(serverFetch: true)
+                    : min(options.limit, app.config.popularMax)
+                let serverFetchURL = Links.popular(
+                    Self.paths.popular,
+                    url: url,
+                    options: serverOptions,
+                    defaultLimit: popularDefaultLimit(serverFetch: true),
+                    serverFetch: true
+                )
+                return HTMLResponse(additionalHeaders: Self.resultHeaders) {
+                    PopularShell(
+                        paths: Self.paths,
+                        url: url,
+                        account: served.snapshot,
+                        options: options,
+                        maxLimit: app.config.popularBrowserMax,
+                        renderPath: Self.$Routing.popularRender.path,
+                        serverFetchURL: serverFetchURL
+                    )
+                }
+                .response(from: request, context: context)
             }
             let served = try await app.popular(reference, client: Self.client(context))
             return HTMLResponse(additionalHeaders: Self.resultHeaders) {
@@ -114,17 +159,91 @@ public struct PageController: Sendable {
         }
     }
 
-    var defaultPopularLimit: Int {
-        PopularOptions.defaultLimit(max: app.config.popularMax)
+    /// Browser-fetched pages read every post up to the cap unless asked for
+    /// fewer; server-fetched pages default to `PopularOptions.defaultLimit`.
+    func popularDefaultLimit(serverFetch: Bool) -> Int {
+        serverFetch ? PopularOptions.defaultLimit(max: app.config.popularMax) : app.config.popularBrowserMax
     }
 
-    func popularOptions(_ request: Request) -> PopularOptions {
+    func popularOptions(_ request: Request, serverFetch: Bool) -> PopularOptions {
         let query = request.uri.queryParameters
-        let maxLimit = app.config.popularMax
+        let maxLimit = serverFetch ? app.config.popularMax : app.config.popularBrowserMax
         return PopularOptions(
             sort: query.get("sort").flatMap(PopularSort.init(rawValue:)) ?? .boosts,
-            limit: min(max(query.get("limit", as: Int.self) ?? defaultPopularLimit, 1), maxLimit),
+            limit: min(max(query.get("limit", as: Int.self) ?? popularDefaultLimit(serverFetch: serverFetch), 1), maxLimit),
             showAll: ["1", "on", "true"].contains(query.get("all") ?? "")
+        )
+    }
+
+    static func isServerFetch(_ request: Request) -> Bool {
+        request.uri.queryParameters.get("fetch") == "server"
+    }
+
+    /// Lays out posts the visitor's browser fetched. The posts are checked and
+    /// cleaned as if fetched here, rendered, and discarded. Only JSON is
+    /// accepted, which an HTML form on another site can't send.
+    @POST("/popular/render")
+    @Sendable func popularRender(request: Request, context: Context) async throws -> Response {
+        guard request.headers[.contentType]?.lowercased().hasPrefix("application/json") == true else {
+            return Self.plainText("Send the posts as JSON.", status: .unsupportedMediaType)
+        }
+        guard await app.allowRender(client: Self.client(context)) else {
+            return Self.plainText("Too many requests from your address. Wait a few minutes and try again.", status: .tooManyRequests)
+        }
+        let body: PopularRenderRequest
+        do {
+            let buffer = try await request.body.collect(upTo: PopularRenderRequest.maxBytes)
+            body = try MastodonJSON.decoder().decode(PopularRenderRequest.self, from: Data(buffer.readableBytesView))
+        } catch {
+            context.logger.debug("render request unreadable", metadata: ["error": "\(error)"])
+            return Self.plainText("The posts couldn't be read.", status: .badRequest)
+        }
+        guard body.posts.count <= PopularRenderRequest.maxPosts, let reference = try? AccountReference(url: body.url) else {
+            return Self.plainText("The posts couldn't be read.", status: .badRequest)
+        }
+        let maxLimit = app.config.popularBrowserMax
+        let options = PopularOptions(
+            sort: PopularSort(rawValue: body.sort) ?? .boosts,
+            limit: min(max(body.limit, 1), maxLimit),
+            showAll: body.all
+        )
+        let posts = options.sort.sorted(body.posts.map(\.popularPost))
+        context.logger.debug("render", metadata: ["posts": "\(posts.count)", "examined": "\(body.examined)", "stopped": "\(body.stopped)"])
+        let fragment = PopularFragment(
+            host: reference.host,
+            stopped: body.stopped,
+            results: PopularResults(
+                handle: body.handle,
+                listed: posts,
+                examinedCount: max(body.examined, posts.count),
+                options: options,
+                links: PopularLinks(base: Self.paths.popular, url: body.url, defaultLimit: maxLimit, serverFetch: false),
+                reachPath: Self.paths.reach
+            )
+        )
+        return Response(
+            status: .ok,
+            headers: [.contentType: "text/html; charset=utf-8", .cacheControl: "no-store"],
+            body: .init(byteBuffer: ByteBuffer(string: fragment.render()))
+        )
+    }
+
+    /// The site's script. Its URL carries the script's hash, so it can be
+    /// cached for a day.
+    @GET("/app.js")
+    @Sendable func script(request: Request, context: Context) async throws -> Response {
+        Response(
+            status: .ok,
+            headers: [.contentType: "text/javascript; charset=utf-8", .cacheControl: "public, max-age=86400"],
+            body: .init(byteBuffer: ByteBuffer(string: AppScript.js))
+        )
+    }
+
+    static func plainText(_ text: String, status: HTTPResponse.Status) -> Response {
+        Response(
+            status: status,
+            headers: [.contentType: "text/plain; charset=utf-8", .cacheControl: "no-store"],
+            body: .init(byteBuffer: ByteBuffer(string: text))
         )
     }
 

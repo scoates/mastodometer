@@ -476,18 +476,18 @@ let reachPath = "/reach/scoat.es/@sean/111"
         }
         let markers = ["post one", "post two", "post three"]
         try await harness.test { client in
-            let byFavourites = try await client.execute(uri: "/popular/scoat.es/@sean?sort=favourites", method: .get)
+            let byFavourites = try await client.execute(uri: "/popular/scoat.es/@sean?fetch=server&sort=favourites", method: .get)
             #expect(byFavourites.status == .ok)
             #expect(order(byFavourites.text, of: markers) == ["post one", "post three", "post two"])
             #expect(byFavourites.text.contains("3 recent posts looked at"))
             #expect(byFavourites.text.contains("href=\"/reach/scoat.es/@sean/1\""))
 
             // Boosts is the default sort.
-            let byBoosts = try await client.execute(uri: "/popular/scoat.es/@sean", method: .get)
+            let byBoosts = try await client.execute(uri: "/popular/scoat.es/@sean?fetch=server", method: .get)
             #expect(order(byBoosts.text, of: markers) == ["post two", "post one", "post three"])
             #expect(byBoosts.text.contains("Fetched earlier and cached."))
 
-            let byDate = try await client.execute(uri: "/popular/scoat.es/@sean?sort=date&limit=2", method: .get)
+            let byDate = try await client.execute(uri: "/popular/scoat.es/@sean?fetch=server&sort=date&limit=2", method: .get)
             #expect(order(byDate.text, of: markers) == ["post three", "post two"])
         }
         #expect(harness.stub.calls == 2)
@@ -498,12 +498,13 @@ let reachPath = "/reach/scoat.es/@sean/111"
             (1...30).map { status(String($0), by: sean, favourites: $0, content: "<p>post \($0)</p>") }
         }
         try await harness.test { client in
-            let short = try await client.execute(uri: "/popular/scoat.es/@sean?sort=favourites", method: .get)
+            let short = try await client.execute(uri: "/popular/scoat.es/@sean?fetch=server&sort=favourites", method: .get)
             #expect(short.text.contains("<p>post 30</p>"))
             #expect(!short.text.contains("<p>post 5</p>"))
             #expect(short.text.contains("Show all 30 posts"))
+            #expect(short.text.contains(#"href="/popular/scoat.es/@sean?fetch=server&amp;sort=favourites&amp;all=1""#))
 
-            let all = try await client.execute(uri: "/popular/scoat.es/@sean?sort=favourites&all=1", method: .get)
+            let all = try await client.execute(uri: "/popular/scoat.es/@sean?fetch=server&sort=favourites&all=1", method: .get)
             #expect(all.text.contains("<p>post 5</p>"))
         }
     }
@@ -511,7 +512,7 @@ let reachPath = "/reach/scoat.es/@sean/111"
     @Test func storageOnlyOptOutIsShownButNotArchived() async throws {
         let harness = harnessWithPosts({ sean in [status("1", by: sean, favourites: 1)] }, sean: account("sean", followers: 10, indexable: false))
         try await harness.test { client in
-            let response = try await client.execute(uri: "/popular/scoat.es/@sean", method: .get)
+            let response = try await client.execute(uri: "/popular/scoat.es/@sean?fetch=server", method: .get)
             #expect(response.status == .ok)
         }
         let archived = await harness.store.allKeys().filter { $0.pk.hasPrefix("ACCT#") || $0.pk.hasPrefix("STATUS#") }
@@ -521,7 +522,7 @@ let reachPath = "/reach/scoat.es/@sean/111"
     @Test func archivesFavouriteCounts() async throws {
         let harness = harnessWithPosts { sean in [status("1", by: sean, reblogs: 2, favourites: 3)] }
         try await harness.test { client in
-            _ = try await client.execute(uri: "/popular/scoat.es/@sean", method: .get)
+            _ = try await client.execute(uri: "/popular/scoat.es/@sean?fetch=server", method: .get)
         }
         let meta = try #require(await harness.store.get(StoreKey(pk: "STATUS#scoat.es#1", sk: "META")))
         #expect(meta["favouritesCount"] == .number(3))
@@ -567,16 +568,18 @@ let reachPath = "/reach/scoat.es/@sean/111"
         }
     }
 
-    /// The CSP's script hash has to match the script as rendered, or browsers
-    /// block it and the button never turns into a spinner.
-    @Test func cspAllowsOnlyTheLayoutScript() async throws {
+    @Test func scriptComesFromThisSite() async throws {
         try await Harness().test { client in
-            let response = try await client.execute(uri: "/", method: .get)
-            let script = try #require(response.text.firstMatch(of: /<script>(.*?)<\/script>/.dotMatchesNewlines()))
-            let hash = Data(SHA256.hash(data: Data(script.1.utf8))).base64EncodedString()
-            let csp = try #require(response.headers[.contentSecurityPolicy])
-            #expect(csp.contains("script-src 'sha256-\(hash)'"))
-            #expect(script.1.contains("button.disabled = true"))
+            let page = try await client.execute(uri: "/", method: .get)
+            let csp = try #require(page.headers[.contentSecurityPolicy])
+            #expect(csp.contains("script-src 'self';"))
+            #expect(csp.contains("connect-src 'self' https:;"))
+            #expect(page.text.contains(#"<script src="\#(AppScript.path)" defer"#))
+
+            let script = try await client.execute(uri: AppScript.path, method: .get)
+            #expect(script.status == .ok)
+            #expect(script.headers[.contentType] == "text/javascript; charset=utf-8")
+            #expect(script.text == AppScript.js)
         }
     }
 
@@ -651,7 +654,7 @@ let reachPath = "/reach/scoat.es/@sean/111"
         let harness = Harness()
         try await harness.test { client in
             let defaults = try await client.execute(
-                uri: "/popular?url=https%3A%2F%2Fscoat.es%2F%40sean&limit=100&sort=boosts",
+                uri: "/popular?url=https%3A%2F%2Fscoat.es%2F%40sean&limit=2000&sort=boosts",
                 method: .get
             )
             #expect(defaults.headers[.location] == "/popular/scoat.es/@sean")
@@ -865,6 +868,113 @@ let reachPath = "/reach/scoat.es/@sean/111"
         try await Harness().test { client in
             let response = try await client.execute(uri: "/actor", method: .get)
             #expect(response.status == .notFound)
+        }
+    }
+}
+
+/// The popular-posts page whose posts the visitor's browser fetches.
+@Suite struct BrowserPopularTests {
+    static func harness(note: String = "", statuses: Int? = 3728) -> Harness {
+        let harness = Harness()
+        let sean = Account(id: "id-sean", acct: "sean", displayName: "Sean", note: note, followersCount: 786, statusesCount: statuses)
+        harness.stub.state.withLock { $0.accounts["sean"] = sean }
+        return harness
+    }
+
+    @Test func shellCarriesWhatTheScriptNeeds() async throws {
+        let harness = Self.harness()
+        try await harness.test { client in
+            let response = try await client.execute(uri: "/popular/scoat.es/@sean?sort=date", method: .get)
+            #expect(response.status == .ok)
+            let html = response.text
+            #expect(html.contains(#"id="popular-loader""#))
+            #expect(html.contains(#"data-host="scoat.es""#))
+            #expect(html.contains(#"data-account-id="id-sean""#))
+            #expect(html.contains(#"data-expected="2000""#))
+            #expect(html.contains(#"data-render="/popular/render""#))
+            #expect(html.contains("3,728 posts, boosts and replies"))
+            #expect(html.contains(#"<noscript><meta http-equiv="refresh" content="0;url=/popular/scoat.es/@sean?fetch=server&amp;sort=date"></noscript>"#))
+        }
+        // Only the account lookup; the posts are the browser's to fetch.
+        #expect(harness.stub.calls == 1)
+    }
+
+    @Test func noBotAccountIsRefusedBeforeTheShell() async throws {
+        let harness = Self.harness(note: "<p>#nobot</p>")
+        try await harness.test { client in
+            let response = try await client.execute(uri: "/popular/scoat.es/@sean", method: .get)
+            #expect(response.status == .forbidden)
+            #expect(!response.text.contains("popular-loader"))
+        }
+    }
+
+    static func renderBody(posts: [String], sort: String = "favourites", stopped: String = "complete", examined: Int? = nil) -> ByteBuffer {
+        ByteBuffer(string: """
+            {"handle":"sean@scoat.es","url":"https://scoat.es/@sean","sort":"\(sort)","limit":2000,"all":false,
+            "examined":\(examined ?? posts.count),"stopped":"\(stopped)","posts":[\(posts.joined(separator: ","))]}
+            """)
+    }
+
+    static func post(_ id: Int, favourites: Int, content: String? = nil) -> String {
+        let body = content ?? "<p>post \(id)</p>"
+        let encoded = String(decoding: (try? JSONEncoder().encode(body)) ?? Data(), as: UTF8.self)
+        return """
+            {"id":"\(id)","url":"https://scoat.es/@sean/\(id)","created_at":"2026-12-0\(id)T10:00:00.000Z",
+            "content":\(encoded),"spoiler_text":"","sensitive":false,"media_attachments":[],
+            "reblogs_count":0,"favourites_count":\(favourites)}
+            """
+    }
+
+    @Test func rendersAndCleansBrowserPosts() async throws {
+        let hostile = #"<p>hi</p><script>alert(1)</script><a href="javascript:alert(2)">bad</a><a href="https://example.com/">good</a>"#
+        let body = Self.renderBody(
+            posts: [Self.post(1, favourites: 2), Self.post(2, favourites: 9, content: hostile), Self.post(3, favourites: 5)],
+            stopped: "rateLimit",
+            examined: 40
+        )
+        try await Harness().test { client in
+            let response = try await client.execute(
+                uri: "/popular/render",
+                method: .post,
+                headers: [.contentType: "application/json"],
+                body: body
+            )
+            #expect(response.status == .ok)
+            let html = response.text
+            #expect(!html.contains("<script>alert"))
+            #expect(!html.contains("javascript:"))
+            #expect(html.contains(#"<a href="https://example.com/" rel="nofollow noopener">good</a>"#))
+            #expect(html.contains("Stopped after 40 posts to stay well inside scoat.es's rate limit"))
+            #expect(html.contains(#"href="/popular/scoat.es/@sean?sort=date" data-popular"#))
+            #expect(!html.contains("fetch=server"))
+            let order = ["post 3", "post 1"].compactMap { html.range(of: $0)?.lowerBound }
+            #expect(order.count == 2 && order[0] < order[1])
+            #expect(html.range(of: "good")!.lowerBound < html.range(of: "post 3")!.lowerBound)
+        }
+    }
+
+    @Test func renderTakesOnlyJSON() async throws {
+        try await Harness().test { client in
+            let response = try await client.execute(
+                uri: "/popular/render",
+                method: .post,
+                headers: [.contentType: "application/x-www-form-urlencoded"],
+                body: ByteBuffer(string: "posts=[]")
+            )
+            #expect(response.status == .unsupportedMediaType)
+        }
+    }
+
+    @Test func renderRefusesTooManyPosts() async throws {
+        let posts = (1...(PopularRenderRequest.maxPosts + 1)).map { Self.post($0 % 9 + 1, favourites: $0) }
+        try await Harness().test { client in
+            let response = try await client.execute(
+                uri: "/popular/render",
+                method: .post,
+                headers: [.contentType: "application/json"],
+                body: Self.renderBody(posts: posts)
+            )
+            #expect(response.status == .badRequest)
         }
     }
 }

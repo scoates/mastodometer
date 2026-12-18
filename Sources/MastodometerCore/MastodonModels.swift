@@ -20,6 +20,8 @@ public struct Account: Codable, Sendable, Equatable {
     public let note: String
     public let fields: [Field]
     public let followersCount: Int
+    /// Posts, boosts and replies; nil when the server leaves it out.
+    public let statusesCount: Int?
     public let bot: Bool?
     /// Added in Mastodon 4.0; absent or null on older and many remote servers.
     public let noindex: Bool?
@@ -35,6 +37,7 @@ public struct Account: Codable, Sendable, Equatable {
         note: String = "",
         fields: [Field] = [],
         followersCount: Int,
+        statusesCount: Int? = nil,
         bot: Bool? = nil,
         noindex: Bool? = nil,
         indexable: Bool? = nil,
@@ -47,6 +50,7 @@ public struct Account: Codable, Sendable, Equatable {
         self.note = note
         self.fields = fields
         self.followersCount = followersCount
+        self.statusesCount = statusesCount
         self.bot = bot
         self.noindex = noindex
         self.indexable = indexable
@@ -62,6 +66,7 @@ public struct Account: Codable, Sendable, Equatable {
         note = try container.decodeIfPresent(String.self, forKey: .note) ?? ""
         fields = try container.decodeIfPresent([Field].self, forKey: .fields) ?? []
         followersCount = try container.decodeIfPresent(Int.self, forKey: .followersCount) ?? 0
+        statusesCount = try container.decodeIfPresent(Int.self, forKey: .statusesCount)
         bot = try container.decodeIfPresent(Bool.self, forKey: .bot)
         noindex = try container.decodeIfPresent(Bool.self, forKey: .noindex)
         indexable = try container.decodeIfPresent(Bool.self, forKey: .indexable)
@@ -133,7 +138,7 @@ public struct Status: Decodable, Sendable, Equatable {
     static let maxAttachments = 4
 
     /// Mastodon's MediaAttachment entity, as the API sends it.
-    struct APIAttachment: Decodable {
+    struct APIAttachment: Decodable, Sendable {
         let type: String?
         let url: String?
         let previewUrl: String?

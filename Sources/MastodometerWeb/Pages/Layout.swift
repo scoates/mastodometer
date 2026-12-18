@@ -12,12 +12,15 @@ struct Layout<Content: HTML & Sendable>: HTMLDocument, Sendable {
     let paths: Paths
     /// Result and error pages show other people's data and stay out of search engines.
     let noindex: Bool
+    /// Where visitors without JavaScript are sent, for pages the script fills in.
+    let refreshTo: String?
     let content: Content
 
-    init(title: String, paths: Paths, noindex: Bool = true, @HTMLBuilder content: () -> Content) {
+    init(title: String, paths: Paths, noindex: Bool = true, refreshTo: String? = nil, @HTMLBuilder content: () -> Content) {
         self.title = title
         self.paths = paths
         self.noindex = noindex
+        self.refreshTo = refreshTo
         self.content = content()
     }
 
@@ -28,8 +31,13 @@ struct Layout<Content: HTML & Sendable>: HTMLDocument, Sendable {
         if noindex {
             meta(.name("robots"), .content("noindex"))
         }
+        if let refreshTo {
+            noscript {
+                meta(.custom(name: "http-equiv", value: "refresh"), .content("0;url=\(refreshTo)"))
+            }
+        }
         style { Stylesheet.css }
-        script { HTMLRaw(Script.js) }
+        script(.custom(name: "src", value: AppScript.path), .custom(name: "defer", value: "")) {}
     }
 
     var body: some HTML {
@@ -48,24 +56,6 @@ struct Layout<Content: HTML & Sendable>: HTMLDocument, Sendable {
             }
         }
     }
-}
-
-/// Swaps a form's button for a spinner and disables it once the form is
-/// submitted, since a lookup can take several seconds. A page restored from
-/// the back-forward cache gets its buttons back.
-enum Script {
-    static let js = """
-        addEventListener("submit", function (event) {
-          var button = event.target.querySelector("button[type=submit]");
-          if (button) { button.disabled = true; button.classList.add("busy"); button.setAttribute("aria-busy", "true"); }
-        });
-        addEventListener("pageshow", function (event) {
-          if (!event.persisted) { return; }
-          document.querySelectorAll("button.busy").forEach(function (button) {
-            button.disabled = false; button.classList.remove("busy"); button.removeAttribute("aria-busy");
-          });
-        });
-        """
 }
 
 enum Stylesheet {
@@ -164,6 +154,9 @@ enum Stylesheet {
         .hint { color: var(--muted); font-size: 0.85rem; margin: 0.3rem 0 0; }
         button { font: inherit; font-weight: 600; color: var(--on-accent); background: var(--accent); border: 0; border-radius: 0.4rem; padding: 0.55rem 1.1rem; cursor: pointer; }
         button:hover { filter: brightness(1.08); }
+        button.secondary { color: var(--accent); background: transparent; border: 1px solid var(--line); font-weight: 400; }
+        .loader { margin: 1.5rem 0; }
+        .loader progress { display: block; width: 100%; height: 0.6rem; margin: 0.6rem 0 0.9rem; accent-color: var(--accent); }
         button.busy { position: relative; color: transparent; cursor: progress; filter: none; }
         button.busy::after {
           content: ""; position: absolute; inset: 0; margin: auto; width: 1.1em; height: 1.1em;

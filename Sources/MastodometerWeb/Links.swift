@@ -58,8 +58,13 @@ enum Links {
         return href(base, url: url, query: query)
     }
 
-    static func popular(_ base: String, url: String, options: PopularOptions, defaultLimit: Int) -> String {
+    /// `serverFetch` adds `fetch=server`, which keeps visitors without
+    /// JavaScript on the page the server fetches.
+    static func popular(_ base: String, url: String, options: PopularOptions, defaultLimit: Int, serverFetch: Bool = false) -> String {
         var query: [(String, String)] = []
+        if serverFetch {
+            query.append(("fetch", "server"))
+        }
         if options.sort != .boosts {
             query.append(("sort", options.sort.rawValue))
         }

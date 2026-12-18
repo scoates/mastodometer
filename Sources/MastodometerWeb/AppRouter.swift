@@ -1,5 +1,3 @@
-import Crypto
-import Foundation
 import HTTPTypes
 import Hummingbird
 import HummingbirdMacroRouting
@@ -10,13 +8,11 @@ extension HTTPField.Name {
 }
 
 /// Nothing loads from off-site except images, which attachment previews load
-/// from each server's media host. The only script allowed is the layout's,
-/// by its hash.
+/// from each server's media host, and the popular-posts page's requests to
+/// the account's server, made by the visitor's browser. The only script is
+/// `/app.js`, from this site.
 enum ContentSecurityPolicy {
-    static let header: String = {
-        let hash = Data(SHA256.hash(data: Data(Script.js.utf8))).base64EncodedString()
-        return "default-src 'none'; script-src 'sha256-\(hash)'; style-src 'unsafe-inline'; img-src https:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
-    }()
+    static let header = "default-src 'none'; script-src 'self'; connect-src 'self' https:; style-src 'unsafe-inline'; img-src https:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 }
 
 /// Adds the content security policy and other headers that limit what pages can do.

@@ -79,7 +79,12 @@ struct IndexPage: HTML, Sendable {
                 "Estimate how many people saw a Fediverse post, or find an account's most favourited and boosted recent posts."
             }
             ReachForm(action: paths.reach)
-            PopularForm(action: paths.popular, maxLimit: maxPopular)
+            PopularForm(
+                action: paths.popular,
+                options: PopularOptions(sort: .boosts, limit: maxPopular, showAll: false),
+                maxLimit: maxPopular,
+                defaultLimit: maxPopular
+            )
         }
     }
 }

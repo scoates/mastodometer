@@ -99,6 +99,14 @@ struct Archive: Sendable {
         await write(items)
     }
 
+    func record(_ snapshot: AccountSnapshot, now: Date) async {
+        guard snapshot.allowsStorage else {
+            logger.debug("account opted out of storage; not archiving", metadata: ["handle": "\(snapshot.handle)"])
+            return
+        }
+        await write([profile(handle: snapshot.handle.lowercased(), followers: snapshot.followersCount, seen: Int(now.timeIntervalSince1970))])
+    }
+
     /// Deletes everything stored about each handle, including the other side of
     /// its boost edges and the boosts of its posts.
     func purge(handles: [String]) async {

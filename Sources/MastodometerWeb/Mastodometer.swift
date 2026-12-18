@@ -125,6 +125,27 @@ public struct Mastodometer: Sendable {
         )
     }
 
+    /// The account for a popular-posts page whose posts the visitor's browser
+    /// fetches. Only the profile is archived.
+    public func account(_ reference: AccountReference, client: String) async throws(AppError) -> Served<AccountSnapshot> {
+        try await serve(
+            key: ResultCache.accountKey(reference),
+            ttl: config.popularCacheTTL,
+            client: client,
+            fetch: { deadline in
+                try await Lookups.account(reference, api: api, deadline: deadline, logger: logger)
+            },
+            completeness: \.completeness,
+            record: { snapshot, now in await archive.record(snapshot, now: now) }
+        )
+    }
+
+    /// Whether a client may have posts laid out; counts against the same limit
+    /// as all lookups.
+    public func allowRender(client: String) async -> Bool {
+        await limiter.allow(.total, client: client, now: Date())
+    }
+
     func serve<Snapshot: Codable & Sendable>(
         key: StoreKey,
         ttl: Int,

@@ -18,8 +18,11 @@ public struct AppConfig: Sendable {
     public var upstreamTimeoutSeconds: Int
     /// Pages of 80 boosters to read from `reblogged_by`.
     public var boosterPages: Int
-    /// Most recent posts read for the popular-posts page.
+    /// Most recent posts read for the popular-posts page when the server
+    /// fetches them (visitors without JavaScript).
     public var popularMax: Int
+    /// Most recent posts the visitor's browser fetches for the popular-posts page.
+    public var popularBrowserMax: Int
     /// Lookups that miss the cache, per client per window.
     public var freshPerWindow: Int
     /// All lookups, cached or not, per client per window.
@@ -47,6 +50,7 @@ public struct AppConfig: Sendable {
         upstreamTimeoutSeconds: Int = 4,
         boosterPages: Int = 4,
         popularMax: Int = 200,
+        popularBrowserMax: Int = 2000,
         freshPerWindow: Int = 10,
         totalPerWindow: Int = 60,
         rateWindowSeconds: Int = 600,
@@ -63,6 +67,7 @@ public struct AppConfig: Sendable {
         self.upstreamTimeoutSeconds = upstreamTimeoutSeconds
         self.boosterPages = boosterPages
         self.popularMax = popularMax
+        self.popularBrowserMax = popularBrowserMax
         self.freshPerWindow = freshPerWindow
         self.totalPerWindow = totalPerWindow
         self.rateWindowSeconds = rateWindowSeconds
@@ -86,6 +91,7 @@ public struct AppConfig: Sendable {
             upstreamTimeoutSeconds: reader.int(forKey: "limits.upstream.timeout", default: defaults.upstreamTimeoutSeconds),
             boosterPages: reader.int(forKey: "limits.boosters.pages", default: defaults.boosterPages),
             popularMax: min(max(reader.int(forKey: "limits.popular.max", default: defaults.popularMax), 1), 400),
+            popularBrowserMax: min(max(reader.int(forKey: "limits.popular.browserMax", default: defaults.popularBrowserMax), 1), 10_000),
             freshPerWindow: reader.int(forKey: "rate.fresh.perWindow", default: defaults.freshPerWindow),
             totalPerWindow: reader.int(forKey: "rate.total.perWindow", default: defaults.totalPerWindow),
             rateWindowSeconds: max(reader.int(forKey: "rate.window", default: defaults.rateWindowSeconds), 1),

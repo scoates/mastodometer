@@ -3,7 +3,17 @@
 A web app with two tools for public Fediverse data:
 
 - **Reach** (`/reach/<post URL without https://>`): estimates how many people a post reached, from the author's followers and the followers of each booster. Port of `mastodometer.py`.
-- **Popular posts** (`/popular/<profile URL without https://>`): a Mastodon account's recent posts, without boosts of other people's posts, sorted by favourites, boosts or date. The 25 at the top of the order are listed, or all of them with `all=1`. Each links to its reach estimate.
+- **Popular posts** (`/popular/<profile URL without https://>`): a Mastodon account's recent posts, without boosts of other people's posts, sorted by favourites, boosts or date. The 25 at the top of the order are listed, or all of them with `all=1` (up to 500 when the browser fetches them). Each links to its reach estimate.
+
+## Popular posts are fetched by the visitor's browser
+
+The server looks up the account (one request, cached) and applies the opt-out rules, then sends a page whose script (`/app.js`) pages the account's posts from its server's Mastodon API, 40 at a time, in the visitor's browser. Mastodon and Akkoma send CORS headers that allow this, including `Link` for paging. The page shows progress and a button to stop early. Paging stops at `limit` (default and maximum 2,000, `LIMITS_POPULAR_BROWSER_MAX`), at the last page, or when the server's `X-RateLimit-Remaining` drops below 50.
+
+The browser keeps the posts in `sessionStorage` for 15 minutes, ranks them, and posts the ones to show to `/popular/render`, which cleans and lays them out like posts fetched here and keeps nothing. That endpoint only accepts JSON, which a form on another site can't send. Sort and "show all" links re-render in place.
+
+Without JavaScript, a `<noscript>` refresh sends the visitor to the same URL with `fetch=server`, where this site fetches up to 200 posts as before.
+
+`node --test Tests/js/app.test.mjs` (Node from `nix-shell -p nodejs`) tests the script's paging and ranking.
 
 The forms submit `?url=`, which redirects (303) to the path form, leaving out options set to their defaults. URLs with `%`, `?` or `#` stay in `?url=` form. A URL without a scheme gets `https://`. HEAD requests are answered as GET without the body.
 
@@ -19,7 +29,7 @@ The reach page shows the post's text with its links (other formatting is dropped
 
 ActivityPub requests are signed (HTTP Signatures, rsa-sha256 over `(request-target) host date`) as the app's actor, `/actor`, an `Application` with WebFinger at `acct:mastodometer@<domain>`. Server admins can see and block it. Its inbox accepts deliveries and discards them.
 
-Attachments are listed by kind and alt text, with a link to the file. Each preview image sits inside a closed `<details>` element with `loading="lazy"`, so the visitor's browser fetches it from the instance's media host only when they open "Load preview". The content security policy allows `img-src https:` for this; everything else is limited to the page itself. The one script, which turns a form's button into a spinner and disables it once the form is submitted, is allowed by its hash.
+Attachments are listed by kind and alt text, with a link to the file. Each preview image sits inside a closed `<details>` element with `loading="lazy"`, so the visitor's browser fetches it from the instance's media host only when they open "Load preview". The content security policy allows `img-src https:` for this, and `connect-src https:` for the popular-posts page's requests to the account's server; everything else is limited to the site itself. The one script, `/app.js`, also turns a submitted form's button into a spinner and disables it.
 
 Swift and Hummingbird, rendered with Elementary, run on AWS Lambda in ca-central-1 behind an API Gateway HTTP API, with one DynamoDB table.
 
@@ -38,7 +48,7 @@ Each result page has an "Opt-outs" section naming the settings that kept the acc
 ## Limits
 
 - 10 seconds of upstream work per request, 4 seconds per upstream call. Results cut short by the deadline are shown with a notice and not cached.
-- Up to 4 pages of 80 boosters, and up to 200 recent posts for popular posts (`limit`, default 100).
+- Up to 4 pages of 80 boosters. Popular posts: up to 2,000 recent posts fetched by the browser, or 200 (`limit`, default 100) fetched here for visitors without JavaScript.
 - Results are cached for 10 minutes (reach) and 15 minutes (popular posts). `overlap`, `decay`, `sort`, `limit` and `all` are applied to the cached data, so changing them doesn't refetch.
 - Per client IP, per 10-minute window: 60 lookups, of which 10 may miss the cache. Client IPs are stored only as an HMAC.
 - API Gateway throttles all traffic to 5 requests per second (burst 10).

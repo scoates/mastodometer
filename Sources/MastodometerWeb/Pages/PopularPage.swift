@@ -74,6 +74,9 @@ struct PopularForm: HTML, Sendable {
     var url = ""
     var options = PopularOptions(sort: .boosts, limit: 100, showAll: false)
     var maxLimit = 200
+    /// The limit treated as unchanged when deciding whether the options start
+    /// open; nil means `PopularOptions.defaultLimit(max:)`.
+    var defaultLimit: Int? = nil
 
     var body: some HTML {
         form(.action(action), .method(.get), .class("reach-form")) {
@@ -92,7 +95,7 @@ struct PopularForm: HTML, Sendable {
                     .required
                 )
             }
-            details(attributes: Options.attributes(open: options.sort != .boosts || options.limit != PopularOptions.defaultLimit(max: maxLimit))) {
+            details(attributes: Options.attributes(open: options.sort != .boosts || options.limit != (defaultLimit ?? PopularOptions.defaultLimit(max: maxLimit)))) {
                 summary { "Options" }
                 div(.class("field-row")) {
                     div(.class("field")) {
@@ -128,6 +131,112 @@ struct PopularForm: HTML, Sendable {
     }
 }
 
+/// Builds a popular-posts page's own links: sort, "show all", and the
+/// options form's target.
+struct PopularLinks: Sendable {
+    let base: String
+    let url: String
+    /// The limit left out of links.
+    let defaultLimit: Int
+    /// Keeps links on the server-fetched page, for visitors without JavaScript.
+    let serverFetch: Bool
+
+    func href(_ options: PopularOptions) -> String {
+        Links.popular(base, url: url, options: options, defaultLimit: defaultLimit, serverFetch: serverFetch)
+    }
+}
+
+/// The sort links, the listed posts and the "show all" link. Rendered into
+/// the server-fetched page, and on its own for posts the visitor's browser
+/// fetched. Links carry `data-popular` so the browser's script can re-sort
+/// in place.
+struct PopularResults: HTML, Sendable {
+    let handle: String
+    /// Already sorted and cut to what's shown.
+    let listed: [PopularPost]
+    /// How many posts were looked at.
+    let examinedCount: Int
+    let options: PopularOptions
+    let links: PopularLinks
+    let reachPath: String
+
+    var body: some HTML {
+        if examinedCount == 0 {
+            p { "@\(handle) has no public posts to look at." }
+        } else {
+            nav(.class("sort"), .custom(name: "aria-label", value: "Sort")) {
+                span(.class("muted")) { "Sort by " }
+                for sort in PopularSort.allCases {
+                    let target = links.href(PopularOptions(sort: sort, limit: options.limit, showAll: options.showAll))
+                    if sort == options.sort {
+                        a(.href(target), .custom(name: "data-popular", value: ""), .custom(name: "aria-current", value: "page")) { sort.label }
+                    } else {
+                        a(.href(target), .custom(name: "data-popular", value: "")) { sort.label }
+                    }
+                }
+            }
+            ol(.class("post-list")) {
+                for post in listed {
+                    li { PopularPostView(post: post, reachPath: reachPath) }
+                }
+            }
+            if listed.count < examinedCount && !options.showAll {
+                let all = links.href(PopularOptions(sort: options.sort, limit: options.limit, showAll: true))
+                p { a(.href(all), .custom(name: "data-popular", value: "")) { "Show all \(Format.number(examinedCount)) posts" } }
+            }
+        }
+    }
+}
+
+/// What the visitor's browser sends to `/popular/render`.
+struct PopularRenderRequest: Decodable, Sendable {
+    static let maxBytes = 3 * 1024 * 1024
+    static let maxPosts = 500
+
+    let handle: String
+    /// The profile URL, for the page's links.
+    let url: String
+    let sort: String
+    let limit: Int
+    let all: Bool
+    /// How many posts the browser looked at.
+    let examined: Int
+    /// Why the browser stopped paging; see `Popular.collect` in `AppScript`.
+    let stopped: String
+    let posts: [BrowserPost]
+}
+
+/// The browser-fetched list: a notice if paging stopped early, then the results.
+struct PopularFragment: HTML, Sendable {
+    let host: String
+    let stopped: String
+    let results: PopularResults
+
+    var body: some HTML {
+        switch stopped {
+            case "rateLimit":
+                p(.class("notice")) {
+                    "Stopped after \(Format.number(results.examinedCount)) posts to stay well inside \(host)'s rate limit for your connection. Wait a few minutes and reload for more."
+                }
+            case "stopped":
+                p(.class("notice")) { "Stopped after \(Format.number(results.examinedCount)) posts, as you asked." }
+            case "error":
+                p(.class("notice")) {
+                    "\(host) stopped answering after \(Format.number(results.examinedCount)) posts, so these results are partial."
+                }
+            default:
+                EmptyHTML()
+        }
+        results
+        if results.options.showAll && results.listed.count < results.examinedCount {
+            p(.class("meta")) {
+                "Showing the top \(Format.number(results.listed.count)) of \(Format.number(results.examinedCount)) posts."
+            }
+        }
+    }
+}
+
+/// Popular posts fetched by the server, for visitors without JavaScript.
 struct PopularPage: HTML, Sendable {
     let paths: Paths
     let url: String
@@ -140,6 +249,12 @@ struct PopularPage: HTML, Sendable {
         let examined = Array(snapshot.posts.prefix(options.limit))
         let sorted = options.sort.sorted(examined)
         let listed = options.showAll ? sorted : Array(sorted.prefix(PopularOptions.shortList))
+        let links = PopularLinks(
+            base: paths.popular,
+            url: url,
+            defaultLimit: PopularOptions.defaultLimit(max: maxLimit),
+            serverFetch: true
+        )
         Layout(title: "Popular posts by @\(snapshot.handle)", paths: paths) {
             h1 { "Popular posts by @\(snapshot.handle)" }
             p(.class("meta")) {
@@ -151,38 +266,80 @@ struct PopularPage: HTML, Sendable {
             if examined.count < options.limit {
                 CompletenessNotice(completeness: snapshot.completeness, cappedText: "")
             }
-            if examined.isEmpty {
-                p { "@\(snapshot.handle) has no public posts to look at." }
-            } else {
-                nav(.class("sort"), .custom(name: "aria-label", value: "Sort")) {
-                    span(.class("muted")) { "Sort by " }
-                    for sort in PopularSort.allCases {
-                        let target = href(PopularOptions(sort: sort, limit: options.limit, showAll: options.showAll))
-                        if sort == options.sort {
-                            a(.href(target), .custom(name: "aria-current", value: "page")) { sort.label }
-                        } else {
-                            a(.href(target)) { sort.label }
-                        }
-                    }
-                }
-                ol(.class("post-list")) {
-                    for post in listed {
-                        li { PopularPostView(post: post, reachPath: paths.reach) }
-                    }
-                }
-                if listed.count < sorted.count {
-                    let all = href(PopularOptions(sort: options.sort, limit: options.limit, showAll: true))
-                    p { a(.href(all)) { "Show all \(Format.number(sorted.count)) posts" } }
-                }
-            }
+            PopularResults(
+                handle: snapshot.handle,
+                listed: listed,
+                examinedCount: examined.count,
+                options: options,
+                links: links,
+                reachPath: paths.reach
+            )
             OptOutNotes(handle: snapshot.handle, allowsStorage: snapshot.allowsStorage, storageReasons: snapshot.storageReasons)
             p(.class("meta")) { cached ? "Fetched earlier and cached." : "Fetched just now." }
             PopularForm(action: paths.popular, heading: "Look up another account", url: url, options: options, maxLimit: maxLimit)
         }
     }
+}
 
-    func href(_ target: PopularOptions) -> String {
-        Links.popular(paths.popular, url: url, options: target, defaultLimit: PopularOptions.defaultLimit(max: maxLimit))
+/// The popular-posts page whose posts the visitor's browser fetches from the
+/// account's server. `/app.js` pages the server's API, shows progress, and
+/// asks `/popular/render` for the list. Without JavaScript, the page moves
+/// to the server-fetched version.
+struct PopularShell: HTML, Sendable {
+    let paths: Paths
+    let url: String
+    let account: AccountSnapshot
+    let options: PopularOptions
+    let maxLimit: Int
+    let renderPath: String
+    let serverFetchURL: String
+
+    var body: some HTML {
+        let expected = min(options.limit, account.statusesCount ?? options.limit)
+        Layout(title: "Popular posts by @\(account.handle)", paths: paths, refreshTo: serverFetchURL) {
+            h1 { "Popular posts by @\(account.handle)" }
+            p(.class("meta")) {
+                if !account.displayName.isEmpty {
+                    "\(account.displayName) · "
+                }
+                "\(Format.number(account.followersCount)) followers"
+                if let statuses = account.statusesCount {
+                    " · \(Format.number(statuses)) posts, boosts and replies"
+                }
+            }
+            div(
+                .id("popular-loader"),
+                .class("loader"),
+                .custom(name: "data-host", value: account.host),
+                .custom(name: "data-account-id", value: account.accountID),
+                .custom(name: "data-handle", value: account.handle),
+                .custom(name: "data-url", value: url),
+                .custom(name: "data-default-limit", value: String(maxLimit)),
+                .custom(name: "data-max", value: String(maxLimit)),
+                .custom(name: "data-expected", value: String(expected)),
+                .custom(name: "data-render", value: renderPath),
+                .custom(name: "data-server-url", value: serverFetchURL)
+            ) {
+                p(.class("loading-status"), .custom(name: "aria-live", value: "polite")) {
+                    "Loading posts by @\(account.handle)…"
+                }
+                progress(.custom(name: "max", value: String(max(expected, 1))), .custom(name: "value", value: "0")) {}
+                button(.type(.button), .class("secondary"), .custom(name: "data-stop", value: "")) { "Stop and show what's loaded" }
+            }
+            div(.id("popular-results")) {}
+            OptOutNotes(handle: account.handle, allowsStorage: account.allowsStorage, storageReasons: account.storageReasons)
+            p(.class("meta")) {
+                "Posts are fetched by your browser directly from \(account.host), and aren't sent to or stored by this site except to lay out the list you're viewing."
+            }
+            PopularForm(
+                action: paths.popular,
+                heading: "Look up another account",
+                url: url,
+                options: options,
+                maxLimit: maxLimit,
+                defaultLimit: maxLimit
+            )
+        }
     }
 }
 

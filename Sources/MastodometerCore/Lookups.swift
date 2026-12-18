@@ -89,6 +89,54 @@ public struct PopularSnapshot: Codable, Sendable, Equatable {
     public var storageReasons: [OptOut.StorageReason]? = nil
 }
 
+/// An account, for the popular-posts page whose posts the visitor's browser
+/// fetches. This is the value that gets cached.
+public struct AccountSnapshot: Codable, Sendable, Equatable {
+    public let host: String
+    /// The account's ID in the server's Mastodon API.
+    public let accountID: String
+    public let handle: String
+    public let displayName: String
+    public let followersCount: Int
+    /// Nil when the server leaves it out.
+    public let statusesCount: Int?
+    public let allowsStorage: Bool
+    public let storageReasons: [OptOut.StorageReason]
+    public let fetchedAt: Date
+
+    /// A single request, so never partial.
+    public var completeness: Completeness { .complete }
+}
+
+/// A post as the visitor's browser sends it back to be rendered: the
+/// Mastodon API's status, without its account. Never stored; checked and
+/// cleaned the same way as a post fetched here.
+public struct BrowserPost: Decodable, Sendable {
+    let id: String
+    let url: String?
+    let createdAt: String
+    let content: String?
+    let spoilerText: String?
+    let sensitive: Bool?
+    let mediaAttachments: [Status.APIAttachment]?
+    let reblogsCount: Int?
+    let favouritesCount: Int?
+
+    public var popularPost: PopularPost {
+        PopularPost(
+            id: id,
+            url: httpsURL(url),
+            createdAt: createdAt,
+            body: PostBody.parse(content ?? "").truncated(to: Lookups.popularTextLimit),
+            spoilerText: Lookups.truncated(spoilerText ?? "", to: Lookups.popularTextLimit),
+            sensitive: sensitive ?? false,
+            media: (mediaAttachments ?? []).prefix(Status.maxAttachments).map(\.attachment),
+            reblogsCount: max(reblogsCount ?? 0, 0),
+            favouritesCount: max(favouritesCount ?? 0, 0)
+        )
+    }
+}
+
 /// A fresh lookup's result plus the handles seen with any opt-out, whose
 /// previously stored data should be removed. The handles are not cached.
 public struct LookupResult<Snapshot: Sendable>: Sendable {
@@ -282,6 +330,35 @@ public enum Lookups {
             authorStorageReasons: authorOptOut.storageReasons
         )
         return LookupResult(snapshot: snapshot, optedOutHandles: optedOut)
+    }
+
+    /// Looks up an account for a page whose posts the visitor's browser
+    /// fetches. Throws `OptedOutError` if the account has a hard opt-out.
+    public static func account(
+        _ reference: AccountReference,
+        api: some MastodonAPI,
+        deadline: Deadline,
+        logger: Logger
+    ) async throws -> LookupResult<AccountSnapshot> {
+        let account = try await api.lookupAccount(host: reference.host, acct: reference.acct, deadline: deadline)
+        let handle = account.handle(on: reference.host)
+        let optOut = OptOut.classify(account)
+        logger.debug("account", metadata: ["handle": "\(handle)", "optOut": "\(optOut)", "statuses": "\(account.statusesCount.map(String.init) ?? "unknown")"])
+        if let reason = optOut.reason {
+            throw OptedOutError(handle: handle, reason: reason)
+        }
+        let snapshot = AccountSnapshot(
+            host: reference.host,
+            accountID: account.id,
+            handle: handle,
+            displayName: account.displayName,
+            followersCount: account.followersCount,
+            statusesCount: account.statusesCount,
+            allowsStorage: optOut.allowsStorage,
+            storageReasons: optOut.storageReasons,
+            fetchedAt: Date()
+        )
+        return LookupResult(snapshot: snapshot, optedOutHandles: optOut == .none ? [] : [handle])
     }
 
     /// Fetches an account's recent posts. Throws `OptedOutError` if the account
