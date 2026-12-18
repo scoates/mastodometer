@@ -29,6 +29,7 @@ struct Layout<Content: HTML & Sendable>: HTMLDocument, Sendable {
             meta(.name("robots"), .content("noindex"))
         }
         style { Stylesheet.css }
+        script { HTMLRaw(Script.js) }
     }
 
     var body: some HTML {
@@ -41,11 +42,30 @@ struct Layout<Content: HTML & Sendable>: HTMLDocument, Sendable {
         }
         footer(.class("site-footer")) {
             p {
-                "Accounts that tag their profile #nobot or #nobots, or turn off search indexing, are not looked up. "
-                "Accounts that turn off discovery or indexing aren't stored."
+                "Accounts with #nobot or #nobots in their bio or a profile field aren't looked up. "
+                "Accounts that turn off search indexing or discovery are looked up but not stored. "
+                "Each result says which applied."
             }
         }
     }
+}
+
+/// Swaps a form's button for a spinner and disables it once the form is
+/// submitted, since a lookup can take several seconds. A page restored from
+/// the back-forward cache gets its buttons back.
+enum Script {
+    static let js = """
+        addEventListener("submit", function (event) {
+          var button = event.target.querySelector("button[type=submit]");
+          if (button) { button.disabled = true; button.classList.add("busy"); button.setAttribute("aria-busy", "true"); }
+        });
+        addEventListener("pageshow", function (event) {
+          if (!event.persisted) { return; }
+          document.querySelectorAll("button.busy").forEach(function (button) {
+            button.disabled = false; button.classList.remove("busy"); button.removeAttribute("aria-busy");
+          });
+        });
+        """
 }
 
 enum Stylesheet {
@@ -144,6 +164,14 @@ enum Stylesheet {
         .hint { color: var(--muted); font-size: 0.85rem; margin: 0.3rem 0 0; }
         button { font: inherit; font-weight: 600; color: var(--on-accent); background: var(--accent); border: 0; border-radius: 0.4rem; padding: 0.55rem 1.1rem; cursor: pointer; }
         button:hover { filter: brightness(1.08); }
+        button.busy { position: relative; color: transparent; cursor: progress; filter: none; }
+        button.busy::after {
+          content: ""; position: absolute; inset: 0; margin: auto; width: 1.1em; height: 1.1em;
+          border: 2px solid var(--on-accent); border-right-color: transparent; border-radius: 50%;
+          animation: spin 0.8s linear infinite;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        @media (prefers-reduced-motion: reduce) { button.busy::after { animation-duration: 2.4s; } }
 
         .site-footer { color: var(--muted); font-size: 0.85rem; padding-top: 1rem; padding-bottom: 2rem; border-top: 1px solid var(--line); }
         """

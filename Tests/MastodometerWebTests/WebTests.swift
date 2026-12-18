@@ -1,4 +1,5 @@
 import Configuration
+import Crypto
 import Foundation
 import Hummingbird
 import HummingbirdTesting
@@ -187,7 +188,10 @@ let reachPath = "/reach/scoat.es/@sean/111"
             #expect(html.contains("@alice@scoat.es"))
             #expect(html.contains("@bob@other.example"))
             #expect(!html.contains("carol"))
-            #expect(html.contains("Boosters excluded (opted out)"))
+            #expect(html.contains("Boosters left out (#nobot)"))
+            #expect(html.contains("@sean@scoat.es has no opt-out settings"))
+            #expect(html.contains("1 booster was left out of the estimate, because they have #nobot or #nobots"))
+            #expect(html.contains("1 booster was counted but not stored"))
             // 1000 + 500*0.4 + 2000*0.4*0.95 = 1960, with carol left out
             #expect(html.contains("1,960"))
             #expect(response.headers[.contentSecurityPolicy] != nil)
@@ -233,7 +237,7 @@ let reachPath = "/reach/scoat.es/@sean/111"
         try await harness.test { client in
             let response = try await client.execute(uri: reachPath, method: .get)
             #expect(response.status == .forbidden)
-            #expect(response.text.contains("has asked not to be processed"))
+            #expect(response.text.contains("@sean@scoat.es has #nobot or #nobots in their bio"))
         }
         #expect(harness.stub.calls == 1)
         let remaining = await harness.store.allKeys().filter { !$0.pk.hasPrefix("RATE#") }
@@ -525,14 +529,19 @@ let reachPath = "/reach/scoat.es/@sean/111"
         #expect(await harness.store.get(StoreKey(pk: "ACCT#sean@scoat.es", sk: "AUTHORED#scoat.es#1")) != nil)
     }
 
-    @Test func noindexAccountIsRefused() async throws {
+    /// foulab@chaos.social's case: `noindex` alone, which chaos.social sets by
+    /// default. Looked up, not stored, and the page says why.
+    @Test func noindexAccountIsShownButNotStored() async throws {
         let harness = Harness()
         harness.stub.state.withLock { $0.accounts["sean"] = account("sean", followers: 10, noindex: true) }
         try await harness.test { client in
             let response = try await client.execute(uri: "/popular/scoat.es/@sean", method: .get)
-            #expect(response.status == .forbidden)
+            #expect(response.status == .ok)
+            #expect(response.text.contains("@sean@scoat.es is shown here but not stored, because “Include profile page in search engines” is off."))
+            #expect(response.text.contains("Some servers turn the first one off for everyone by default."))
         }
-        #expect(harness.stub.calls == 1)
+        let archived = await harness.store.allKeys().contains { $0.pk.hasPrefix("ACCT#") }
+        #expect(!archived)
     }
 }
 
@@ -555,6 +564,19 @@ let reachPath = "/reach/scoat.es/@sean/111"
             #expect(defaults.text.contains(#"<details class="options">"#))
             let adjusted = try await client.execute(uri: reachPath + "?overlap=0.1", method: .get)
             #expect(adjusted.text.contains(#"<details class="options" open"#))
+        }
+    }
+
+    /// The CSP's script hash has to match the script as rendered, or browsers
+    /// block it and the button never turns into a spinner.
+    @Test func cspAllowsOnlyTheLayoutScript() async throws {
+        try await Harness().test { client in
+            let response = try await client.execute(uri: "/", method: .get)
+            let script = try #require(response.text.firstMatch(of: /<script>(.*?)<\/script>/.dotMatchesNewlines()))
+            let hash = Data(SHA256.hash(data: Data(script.1.utf8))).base64EncodedString()
+            let csp = try #require(response.headers[.contentSecurityPolicy])
+            #expect(csp.contains("script-src 'sha256-\(hash)'"))
+            #expect(script.1.contains("button.disabled = true"))
         }
     }
 

@@ -175,6 +175,7 @@ struct PopularPage: HTML, Sendable {
                     p { a(.href(all)) { "Show all \(Format.number(sorted.count)) posts" } }
                 }
             }
+            OptOutNotes(handle: snapshot.handle, allowsStorage: snapshot.allowsStorage, storageReasons: snapshot.storageReasons)
             p(.class("meta")) { cached ? "Fetched earlier and cached." : "Fetched just now." }
             PopularForm(action: paths.popular, heading: "Look up another account", url: url, options: options, maxLimit: maxLimit)
         }

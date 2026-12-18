@@ -110,17 +110,17 @@ import _CryptoExtras
 
     @Test func noBotHashtagLinkInNote() {
         let note = #"<p>Hi <a href="https://scoat.es/tags/nobot" class="mention hashtag">#<span>nobot</span></a></p>"#
-        #expect(OptOut.classify(account(note: note)) == .hard)
+        #expect(OptOut.classify(account(note: note)) == .hard(.noBotTag(field: nil)))
     }
 
     @Test(arguments: ["#nobots", "#NoBots", "#NOBOT", "(#nobot)"])
     func noBotVariants(tag: String) {
-        #expect(OptOut.classify(account(note: "<p>I am \(tag) please</p>")) == .hard)
+        #expect(OptOut.classify(account(note: "<p>I am \(tag) please</p>")) == .hard(.noBotTag(field: nil)))
     }
 
     @Test func noBotInFieldValue() {
         let fields = [Account.Field(name: "Policy", value: "#nobot")]
-        #expect(OptOut.classify(account(fields: fields)) == .hard)
+        #expect(OptOut.classify(account(fields: fields)) == .hard(.noBotTag(field: "Policy")))
     }
 
     @Test(arguments: ["#nobotanist", "nobot", "#nobot_policy"])
@@ -128,20 +128,29 @@ import _CryptoExtras
         #expect(OptOut.classify(account(note: text)) == .none)
     }
 
-    @Test func noindexIsHard() {
-        #expect(OptOut.classify(account(noindex: true)) == .hard)
+    /// Mastodon servers can make `noindex` the default, and it's aimed at
+    /// search engines, so it only keeps the account out of storage.
+    @Test func noindexIsStorageOnly() {
+        #expect(OptOut.classify(account(noindex: true)) == .storageOnly([.noindex]))
+    }
+
+    @Test func listsEveryStorageReason() {
+        let optOut = OptOut.classify(account(noindex: true, indexable: false, discoverable: false))
+        #expect(optOut.storageReasons == [.noindex, .notIndexable, .notDiscoverable])
+        #expect(optOut.allowsProcessing)
+        #expect(!optOut.allowsStorage)
     }
 
     @Test func indexableFalseIsStorageOnly() {
-        #expect(OptOut.classify(account(indexable: false)) == .storageOnly)
+        #expect(OptOut.classify(account(indexable: false)) == .storageOnly([.notIndexable]))
     }
 
     @Test func discoverableFalseIsStorageOnly() {
-        #expect(OptOut.classify(account(indexable: true, discoverable: false)) == .storageOnly)
+        #expect(OptOut.classify(account(indexable: true, discoverable: false)) == .storageOnly([.notDiscoverable]))
     }
 
     @Test func hardWinsOverStorageOnly() {
-        #expect(OptOut.classify(account(note: "#nobot", indexable: false)) == .hard)
+        #expect(OptOut.classify(account(note: "#nobot", indexable: false)) == .hard(.noBotTag(field: nil)))
     }
 }
 
@@ -383,6 +392,6 @@ import _CryptoExtras
             "attachment":[{"type":"PropertyValue","name":"bots","value":"<p>#NoBot</p>"}]}
             """))
         #expect(actor.followers == .link("https://scoat.es/users/sean/followers"))
-        #expect(OptOut.classify(actor) == .hard)
+        #expect(OptOut.classify(actor) == .hard(.noBotTag(field: "bots")))
     }
 }

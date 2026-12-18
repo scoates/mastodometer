@@ -19,7 +19,7 @@ The reach page shows the post's text with its links (other formatting is dropped
 
 ActivityPub requests are signed (HTTP Signatures, rsa-sha256 over `(request-target) host date`) as the app's actor, `/actor`, an `Application` with WebFinger at `acct:mastodometer@<domain>`. Server admins can see and block it. Its inbox accepts deliveries and discards them.
 
-Attachments are listed by kind and alt text, with a link to the file. Each preview image sits inside a closed `<details>` element with `loading="lazy"`, so the visitor's browser fetches it from the instance's media host only when they open "Load preview". The content security policy allows `img-src https:` for this; everything else is limited to the page itself.
+Attachments are listed by kind and alt text, with a link to the file. Each preview image sits inside a closed `<details>` element with `loading="lazy"`, so the visitor's browser fetches it from the instance's media host only when they open "Load preview". The content security policy allows `img-src https:` for this; everything else is limited to the page itself. The one script, which turns a form's button into a spinner and disables it once the form is submitted, is allowed by its hash.
 
 Swift and Hummingbird, rendered with Elementary, run on AWS Lambda in ca-central-1 behind an API Gateway HTTP API, with one DynamoDB table.
 
@@ -27,11 +27,13 @@ Swift and Hummingbird, rendered with Elementary, run on AWS Lambda in ca-central
 
 | Signal on an account | Effect |
 | --- | --- |
-| `#nobot` or `#nobots` in the bio or a profile field value; `noindex: true` (Mastodon API only) | Not processed. As the post's author or the looked-up account, the request is refused. As a booster, it is left out of the estimate and the page shows only a count. |
-| `indexable: false` or `discoverable: false` | Processed live, never written to long-term storage. |
+| `#nobot` or `#nobots` in the bio or a profile field value | Not processed. As the post's author or the looked-up account, the request is refused. As a booster, it is left out of the estimate and the page shows only a count. |
+| `noindex: true` ("Include profile page in search engines" off; Mastodon API only), `indexable: false` ("Include public posts in search results" off) or `discoverable: false` ("Feature me in discovery experiences" off) | Processed live, never written to long-term storage. |
 | Missing or null fields | No opt-out. |
 
-Seeing an opted-out account also deletes anything stored about it earlier.
+`noindex` only limits storage because it's aimed at search engines, and Mastodon admins can make it the default ("Opt users out of search engine indexing by default"); on chaos.social most accounts have it.
+
+Each result page has an "Opt-outs" section naming the settings that kept the account out of storage and counting the boosters left out or not stored. A refusal names the tag and where it was found. Seeing an opted-out account also deletes anything stored about it earlier.
 
 ## Limits
 

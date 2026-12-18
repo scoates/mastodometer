@@ -5,7 +5,7 @@ import MastodometerCore
 /// A failure shown to the visitor as an error page.
 public enum AppError: Error, Equatable, Sendable {
     case badInput(String)
-    case optedOut(handle: String)
+    case optedOut(handle: String, reason: OptOut.Reason)
     case rateLimited
     case notFound
     /// The post with that ID isn't by the account named in the URL.
@@ -150,7 +150,7 @@ public struct Mastodometer: Sendable {
             result = try await fetch(deadline)
         } catch let error as OptedOutError {
             await archive.purge(handles: [error.handle])
-            throw .optedOut(handle: error.handle)
+            throw .optedOut(handle: error.handle, reason: error.reason)
         } catch let error as MastodonError {
             throw Self.appError(error)
         } catch let error as ResolveError {

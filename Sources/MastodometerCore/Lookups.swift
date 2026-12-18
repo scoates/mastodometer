@@ -11,6 +11,7 @@ extension Account {
 /// Raised when the account being looked up has a hard opt-out.
 public struct OptedOutError: Error, Equatable, Sendable {
     public let handle: String
+    public let reason: OptOut.Reason
 }
 
 /// What the reach page needs, with hard-opted-out boosters already removed.
@@ -44,6 +45,9 @@ public struct ReachSnapshot: Codable, Sendable, Equatable {
     /// False when the server doesn't say who boosted. Nil in snapshots cached
     /// before this was added, which all came from the Mastodon API.
     public var boostersListed: Bool? = nil
+    /// Why the author isn't stored; empty when they are. Nil in snapshots
+    /// cached before this was added.
+    public var authorStorageReasons: [OptOut.StorageReason]? = nil
 
     public var listsBoosters: Bool {
         boostersListed ?? true
@@ -80,6 +84,9 @@ public struct PopularSnapshot: Codable, Sendable, Equatable {
     public let posts: [PopularPost]
     public let completeness: Completeness
     public let fetchedAt: Date
+    /// Why the account isn't stored; empty when it is. Nil in snapshots
+    /// cached before this was added.
+    public var storageReasons: [OptOut.StorageReason]? = nil
 }
 
 /// A fresh lookup's result plus the handles seen with any opt-out, whose
@@ -164,8 +171,8 @@ public enum Lookups {
         let author = try await Resolver.actor(post.attributedTo, api: activityPub, deadline: deadline)
         let authorOptOut = OptOut.classify(author)
         logger.debug("author", metadata: ["handle": "\(author.handle)", "optOut": "\(authorOptOut)"])
-        guard authorOptOut.allowsProcessing else {
-            throw OptedOutError(handle: author.handle)
+        if let reason = authorOptOut.reason {
+            throw OptedOutError(handle: author.handle, reason: reason)
         }
         let followers = await Resolver.count(author.followers, owner: author.id, api: activityPub, deadline: deadline, logger: logger)
         let shares = await Resolver.count(post.shares, owner: post.id, api: activityPub, deadline: deadline, logger: logger)
@@ -190,7 +197,8 @@ public enum Lookups {
             excludedBoosters: 0,
             completeness: .complete,
             fetchedAt: Date(),
-            boostersListed: false
+            boostersListed: false,
+            authorStorageReasons: authorOptOut.storageReasons
         )
         return LookupResult(snapshot: snapshot, optedOutHandles: authorOptOut == .none ? [] : [author.handle])
     }
@@ -208,8 +216,8 @@ public enum Lookups {
         let authorHandle = author.handle(on: reference.host)
         let authorOptOut = OptOut.classify(author)
         logger.debug("author", metadata: ["handle": "\(authorHandle)", "optOut": "\(authorOptOut)"])
-        guard authorOptOut.allowsProcessing else {
-            throw OptedOutError(handle: authorHandle)
+        if let reason = authorOptOut.reason {
+            throw OptedOutError(handle: authorHandle, reason: reason)
         }
         var optedOut = authorOptOut == .none ? [] : [authorHandle]
 
@@ -270,7 +278,8 @@ public enum Lookups {
             excludedBoosters: excluded,
             completeness: completeness,
             fetchedAt: Date(),
-            boostersListed: true
+            boostersListed: true,
+            authorStorageReasons: authorOptOut.storageReasons
         )
         return LookupResult(snapshot: snapshot, optedOutHandles: optedOut)
     }
@@ -288,8 +297,8 @@ public enum Lookups {
         let handle = account.handle(on: reference.host)
         let optOut = OptOut.classify(account)
         logger.debug("account", metadata: ["handle": "\(handle)", "optOut": "\(optOut)"])
-        guard optOut.allowsProcessing else {
-            throw OptedOutError(handle: handle)
+        if let reason = optOut.reason {
+            throw OptedOutError(handle: handle, reason: reason)
         }
 
         let page = try await api.accountStatuses(
@@ -321,7 +330,8 @@ public enum Lookups {
             allowsStorage: optOut.allowsStorage,
             posts: posts,
             completeness: page.completeness,
-            fetchedAt: Date()
+            fetchedAt: Date(),
+            storageReasons: optOut.storageReasons
         )
         return LookupResult(snapshot: snapshot, optedOutHandles: optOut == .none ? [] : [handle])
     }

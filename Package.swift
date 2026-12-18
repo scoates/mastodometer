@@ -88,6 +88,7 @@ let package = Package(
                 "MastodometerWeb",
                 .product(name: "HummingbirdTesting", package: "hummingbird"),
                 .product(name: "Configuration", package: "swift-configuration"),
+                .product(name: "Crypto", package: "swift-crypto"),
             ]
         ),
     ]

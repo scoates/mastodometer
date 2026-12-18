@@ -131,6 +131,71 @@ struct PostText: HTML, Sendable {
     }
 }
 
+/// What a lookup stored, and why anything was left out. Most opt-out
+/// signals are settings that don't show on a profile, so they're named here.
+struct OptOutNotes: HTML, Sendable {
+    let handle: String
+    let allowsStorage: Bool
+    /// Nil for snapshots cached before reasons were recorded.
+    let storageReasons: [OptOut.StorageReason]?
+    var excludedBoosters = 0
+    var unstoredBoosters = 0
+
+    var body: some HTML {
+        section(.class("opt-outs")) {
+            h2 { "Opt-outs" }
+            ul {
+                li {
+                    if allowsStorage {
+                        "@\(handle) has no opt-out settings, so their follower count and post counts are kept."
+                    } else if let storageReasons, !storageReasons.isEmpty {
+                        "@\(handle) is shown here but not stored, because "
+                        Self.settings(storageReasons)
+                        storageReasons.count == 1 ? " is off." : " are off."
+                        if storageReasons.contains(.noindex) {
+                            " Some servers turn the first one off for everyone by default."
+                        }
+                    } else {
+                        "@\(handle) is shown here but not stored, because they turned off search indexing or discovery."
+                    }
+                }
+                if excludedBoosters > 0 {
+                    li {
+                        "\(Self.boosters(excludedBoosters)) left out of the estimate, because they have #nobot or #nobots in their bio or a profile field."
+                    }
+                }
+                if unstoredBoosters > 0 {
+                    li {
+                        "\(Self.boosters(unstoredBoosters)) counted but not stored, because they turned off search indexing or discovery."
+                    }
+                }
+            }
+        }
+    }
+
+    static func boosters(_ count: Int) -> String {
+        count == 1 ? "1 booster was" : "\(Format.number(count)) boosters were"
+    }
+
+    /// The settings' labels as Mastodon shows them, joined into a phrase.
+    static func settings(_ reasons: [OptOut.StorageReason]) -> String {
+        let labels = reasons.map { reason in
+            switch reason {
+                case .noindex:
+                    "“Include profile page in search engines”"
+                case .notIndexable:
+                    "“Include public posts in search results”"
+                case .notDiscoverable:
+                    "“Feature me in discovery experiences”"
+            }
+        }
+        guard labels.count > 1, let last = labels.last else {
+            return labels.first ?? ""
+        }
+        return labels.dropLast().joined(separator: ", ") + " and " + last
+    }
+}
+
 /// A count, or a muted note when the server doesn't give it.
 struct CountText: HTML, Sendable {
     let count: Int?
@@ -197,7 +262,7 @@ struct ReachPage: HTML, Sendable {
                 }
                 if snapshot.excludedBoosters > 0 {
                     div {
-                        dt { "Boosters excluded (opted out)" }
+                        dt { "Boosters left out (#nobot)" }
                         dd { Format.number(snapshot.excludedBoosters) }
                     }
                 }
@@ -235,6 +300,13 @@ struct ReachPage: HTML, Sendable {
                     }
                 }
             }
+            OptOutNotes(
+                handle: snapshot.authorHandle,
+                allowsStorage: snapshot.authorAllowsStorage,
+                storageReasons: snapshot.authorStorageReasons,
+                excludedBoosters: snapshot.excludedBoosters,
+                unstoredBoosters: snapshot.boosters.filter { !$0.allowsStorage }.count
+            )
             if snapshot.listsBoosters {
                 details(.class("explainer")) {
                     summary { "How this is estimated" }
@@ -283,8 +355,10 @@ struct ErrorPage: HTML, Sendable {
         switch error {
             case .badInput(let detail):
                 detail
-            case .optedOut(let handle):
-                "@\(handle) has asked not to be processed by tools like this one (a #nobot or #nobots tag, or search indexing turned off), so it won't be looked up."
+            case .optedOut(let handle, .noBotTag(nil)):
+                "@\(handle) has #nobot or #nobots in their bio, asking tools like this one to leave them alone. Their posts aren't looked up, and anything stored about them earlier has been deleted."
+            case .optedOut(let handle, .noBotTag(let field?)):
+                "@\(handle) has #nobot or #nobots in their “\(field)” profile field, asking tools like this one to leave them alone. Their posts aren't looked up, and anything stored about them earlier has been deleted."
             case .rateLimited:
                 "Too many lookups from your address. Wait a few minutes and try again."
             case .notFound:

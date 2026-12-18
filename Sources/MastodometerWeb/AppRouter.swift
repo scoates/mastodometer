@@ -1,3 +1,5 @@
+import Crypto
+import Foundation
 import HTTPTypes
 import Hummingbird
 import HummingbirdMacroRouting
@@ -7,12 +9,21 @@ extension HTTPField.Name {
     static var referrerPolicy: Self { .init("Referrer-Policy")! }
 }
 
-/// Adds headers that keep pages from loading anything off-site except images,
-/// which attachment previews load from each instance's media host.
+/// Nothing loads from off-site except images, which attachment previews load
+/// from each server's media host. The only script allowed is the layout's,
+/// by its hash.
+enum ContentSecurityPolicy {
+    static let header: String = {
+        let hash = Data(SHA256.hash(data: Data(Script.js.utf8))).base64EncodedString()
+        return "default-src 'none'; script-src 'sha256-\(hash)'; style-src 'unsafe-inline'; img-src https:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+    }()
+}
+
+/// Adds the content security policy and other headers that limit what pages can do.
 struct SecurityHeadersMiddleware<Context: RequestContext>: RouterMiddleware {
     func handle(_ request: Request, context: Context, next: (Request, Context) async throws -> Response) async throws -> Response {
         var response = try await next(request, context)
-        response.headers[.contentSecurityPolicy] = "default-src 'none'; style-src 'unsafe-inline'; img-src https:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+        response.headers[.contentSecurityPolicy] = ContentSecurityPolicy.header
         response.headers[.xContentTypeOptions] = "nosniff"
         response.headers[.referrerPolicy] = "no-referrer"
         return response
