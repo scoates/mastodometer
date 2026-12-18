@@ -1,20 +1,61 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: Mastodometer web app on Lambda, behind an API Gateway HTTP API, with one DynamoDB table.
 
+# Compatibility rules for editing this template:
+# - Don't rename logical IDs (Table, Function, HttpApi, CustomDomain, ...).
+#   CloudFormation treats a renamed resource as a delete plus a create.
+# - Don't set Table's TableName or change its key schema; both replace the table.
+#   To move to another table, set ExistingTableName instead.
+# - Give every new parameter a Default, so deploys that don't mention it keep
+#   working. `aws cloudformation deploy` reuses the stack's current value for any
+#   parameter that isn't overridden.
+# - deploy/stack.yaml is the Git sync deployment file; parameters set there
+#   win over defaults.
+
 Parameters:
-  RateSalt:
+  CodeS3Bucket:
     Type: String
-    NoEcho: true
-    MinLength: 16
-    Description: HMAC key for hashing client IPs in rate-limit keys.
+    Description: Bucket holding the Lambda zip, in the stack's region.
+  CodeS3Key:
+    Type: String
+    Description: >-
+      Key of the Lambda zip. scripts/release.sh names it for the binary's hash,
+      so a new build changes the key and updates the function.
+  RateSaltParameter:
+    Type: AWS::SSM::Parameter::Value<String>
+    Default: /mastodometer/rate-salt
+    Description: >-
+      SSM String parameter holding the HMAC key for hashing client IPs in
+      rate-limit keys. Changing its value resets the rate-limit counters.
+  ExistingTableName:
+    Type: String
+    Default: ""
+    Description: >-
+      Empty: the stack creates and owns the table. A table name: the app uses that
+      table and the stack creates none. Changing from empty to a name releases the
+      stack's table, which is retained, not deleted.
+  DomainName:
+    Type: String
+    Default: ""
+    Description: Custom domain, such as mastodometer.via.sc. Empty for none.
+  CertificateArn:
+    Type: String
+    Default: ""
+    Description: ACM certificate covering DomainName. Must be in the stack's region.
+  HostedZoneId:
+    Type: String
+    Default: ""
+    Description: >-
+      Route 53 hosted zone for DomainName. When set, the stack creates the DNS alias
+      records; when empty, point a CNAME at the RegionalDomainName output.
   ReachCacheTTL:
     Type: Number
     Default: 600
     Description: Seconds a reach lookup stays cached.
-  QuotesCacheTTL:
+  PopularCacheTTL:
     Type: Number
     Default: 900
-    Description: Seconds a quotes lookup stays cached.
+    Description: Seconds a popular-posts lookup stays cached.
   FreshPerWindow:
     Type: Number
     Default: 10
@@ -39,9 +80,24 @@ Parameters:
     Default: info
     AllowedValues: [trace, debug, info, notice, warning, error, critical]
 
+Rules:
+  DomainNeedsCertificate:
+    RuleCondition: !Not [!Equals [!Ref DomainName, ""]]
+    Assertions:
+      - Assert: !Not [!Equals [!Ref CertificateArn, ""]]
+        AssertDescription: CertificateArn is required when DomainName is set.
+
+Conditions:
+  CreateTable: !Equals [!Ref ExistingTableName, ""]
+  HasDomain: !Not [!Equals [!Ref DomainName, ""]]
+  HasZone: !And
+    - !Condition HasDomain
+    - !Not [!Equals [!Ref HostedZoneId, ""]]
+
 Resources:
   Table:
     Type: AWS::DynamoDB::Table
+    Condition: CreateTable
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
     Properties:
@@ -59,6 +115,8 @@ Resources:
       TimeToLiveSpecification:
         AttributeName: expiresAt
         Enabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
 
   LogGroup:
     Type: AWS::Logs::LogGroup
@@ -93,7 +151,10 @@ Resources:
                   - dynamodb:DeleteItem
                   - dynamodb:Query
                   - dynamodb:BatchWriteItem
-                Resource: !GetAtt Table.Arn
+                Resource: !If
+                  - CreateTable
+                  - !GetAtt Table.Arn
+                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ExistingTableName}
 
   Function:
     Type: AWS::Lambda::Function
@@ -104,23 +165,24 @@ Resources:
       MemorySize: 256
       Timeout: 15
       Role: !GetAtt FunctionRole.Arn
-      # Local path; `aws cloudformation package` uploads it and rewrites this to S3.
-      Code: ../build/lambda.zip
+      Code:
+        S3Bucket: !Ref CodeS3Bucket
+        S3Key: !Ref CodeS3Key
       LoggingConfig:
         LogGroup: !Ref LogGroup
       Environment:
         Variables:
-          TABLE_NAME: !Ref Table
-          RATE_SALT: !Ref RateSalt
+          TABLE_NAME: !If [CreateTable, !Ref Table, !Ref ExistingTableName]
+          RATE_SALT: !Ref RateSaltParameter
           CACHE_TTL_REACH: !Ref ReachCacheTTL
-          CACHE_TTL_QUOTES: !Ref QuotesCacheTTL
+          CACHE_TTL_POPULAR: !Ref PopularCacheTTL
           RATE_FRESH_PER_WINDOW: !Ref FreshPerWindow
           RATE_TOTAL_PER_WINDOW: !Ref TotalPerWindow
           RATE_WINDOW: !Ref RateWindow
           LIMITS_DEADLINE: "10"
           LIMITS_UPSTREAM_TIMEOUT: "4"
           LIMITS_BOOSTERS_PAGES: "4"
-          LIMITS_QUOTES_MAX: "200"
+          LIMITS_POPULAR_MAX: "200"
           LOG_LEVEL: !Ref LogLevel
 
   HttpApi:
@@ -163,10 +225,60 @@ Resources:
       Principal: apigateway.amazonaws.com
       SourceArn: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*
 
+  CustomDomain:
+    Type: AWS::ApiGatewayV2::DomainName
+    Condition: HasDomain
+    Properties:
+      DomainName: !Ref DomainName
+      DomainNameConfigurations:
+        - CertificateArn: !Ref CertificateArn
+          EndpointType: REGIONAL
+          SecurityPolicy: TLS_1_2
+
+  CustomDomainMapping:
+    Type: AWS::ApiGatewayV2::ApiMapping
+    Condition: HasDomain
+    Properties:
+      ApiId: !Ref HttpApi
+      DomainName: !Ref CustomDomain
+      Stage: !Ref Stage
+
+  DnsRecordA:
+    Type: AWS::Route53::RecordSet
+    Condition: HasZone
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !Ref DomainName
+      Type: A
+      AliasTarget:
+        DNSName: !GetAtt CustomDomain.RegionalDomainName
+        HostedZoneId: !GetAtt CustomDomain.RegionalHostedZoneId
+
+  DnsRecordAAAA:
+    Type: AWS::Route53::RecordSet
+    Condition: HasZone
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !Ref DomainName
+      Type: AAAA
+      AliasTarget:
+        DNSName: !GetAtt CustomDomain.RegionalDomainName
+        HostedZoneId: !GetAtt CustomDomain.RegionalHostedZoneId
+
 Outputs:
   Url:
+    Value: !If
+      - HasDomain
+      - !Sub https://${DomainName}/
+      - !Sub ${HttpApi.ApiEndpoint}/
+  ApiEndpoint:
+    Description: The API's own URL; it keeps working alongside a custom domain.
     Value: !GetAtt HttpApi.ApiEndpoint
+  RegionalDomainName:
+    Condition: HasDomain
+    Description: CNAME target for DomainName when HostedZoneId is empty.
+    Value: !GetAtt CustomDomain.RegionalDomainName
   TableName:
-    Value: !Ref Table
+    Value: !If [CreateTable, !Ref Table, !Ref ExistingTableName]
   LogGroup:
     Value: !Ref LogGroup

@@ -1,0 +1,10 @@
+# CloudFormation Git sync deployment file for the mastodometer stack, also
+# read by scripts/deploy.sh. scripts/release.sh rewrites CodeS3Bucket and
+# CodeS3Key. Keep each parameter on one line, without trailing comments.
+template-file-path: deploy/template.yaml
+parameters:
+  CodeS3Bucket: "mastodometer-bootstrap-artifactbucket-bzxgnktyvfii"
+  CodeS3Key: "lambda/mastodometer-59eddeb498f9b3aa.zip"
+  DomainName: mastodometer.via.sc
+  CertificateArn: arn:aws:acm:ca-central-1:515054641689:certificate/0368dd31-9f48-409d-b389-0197769de32f
+  HostedZoneId: Z09911543A1Y0ASS2ZN4M

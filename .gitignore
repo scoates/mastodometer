@@ -1,4 +1,5 @@
 .build/
 build/
 .swiftpm/
+*.tmp
 __pycache__/

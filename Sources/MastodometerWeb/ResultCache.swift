@@ -12,8 +12,8 @@ struct ResultCache: Sendable {
         StoreKey(pk: "CACHE#reach#\(reference.host)#\(reference.statusID)", sk: "RESULT")
     }
 
-    static func quotesKey(_ reference: AccountReference) -> StoreKey {
-        StoreKey(pk: "CACHE#quotes#\(reference.host)#\(reference.acct.lowercased())", sk: "RESULT")
+    static func popularKey(_ reference: AccountReference) -> StoreKey {
+        StoreKey(pk: "CACHE#popular#\(reference.host)#\(reference.acct.lowercased())", sk: "RESULT")
     }
 
     func get<Value: Decodable>(_ type: Value.Type, key: StoreKey, now: Date) async -> Value? {

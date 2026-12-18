@@ -4,21 +4,35 @@ import Foundation
 public struct StatusReference: Sendable, Hashable {
     public let host: String
     public let statusID: String
+    /// The username in the URL: `user`, or `user@domain` for a post the instance
+    /// only knows remotely. Instances look posts up by ID alone, so this is the
+    /// only way to notice a truncated or mistyped ID that names someone else's post.
+    public let user: String?
 
-    public init(host: String, statusID: String) {
+    public init(host: String, statusID: String, user: String? = nil) {
         self.host = host
         self.statusID = statusID
+        self.user = user
     }
 
     /// Parses `https://<host>/@<user>/<id>` or `https://<host>/users/<user>/statuses/<id>`.
     public init(url: String) throws(MastodonURLError) {
         let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
-        let pattern = /^https:\/\/([^\/]+)\/(?:@[^\/]+|users\/[^\/]+)\/(?:statuses\/)?(\d+)\/?$/
+        let pattern = /^https:\/\/([^\/]+)\/(?:@([^\/]+)|users\/([^\/]+)\/statuses)\/(\d+)\/?$/
         guard let match = trimmed.wholeMatch(of: pattern) else {
             throw .unparseable(trimmed)
         }
         self.host = try MastodonHost.validated(String(match.1))
-        self.statusID = String(match.2)
+        self.statusID = String(match.4)
+        self.user = (match.2 ?? match.3).map(String.init)
+    }
+
+    /// The `user@domain` handle the URL names, or nil if it names none.
+    public var expectedHandle: String? {
+        guard let user else {
+            return nil
+        }
+        return (user.contains("@") ? user : "\(user)@\(host)").lowercased()
     }
 }
 

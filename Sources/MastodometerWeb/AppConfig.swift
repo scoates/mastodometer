@@ -10,16 +10,16 @@ public struct AppConfig: Sendable {
     public var awsRegion: String
     /// Seconds a reach lookup stays cached.
     public var reachCacheTTL: Int
-    /// Seconds a quotes lookup stays cached.
-    public var quotesCacheTTL: Int
+    /// Seconds a popular-posts lookup stays cached.
+    public var popularCacheTTL: Int
     /// Seconds of upstream work allowed per request.
     public var deadlineSeconds: Int
     /// Seconds allowed for each upstream HTTP request.
     public var upstreamTimeoutSeconds: Int
     /// Pages of 80 boosters to read from `reblogged_by`.
     public var boosterPages: Int
-    /// Most recent posts examined by the quotes lookup.
-    public var quotesMax: Int
+    /// Most recent posts read for the popular-posts page.
+    public var popularMax: Int
     /// Lookups that miss the cache, per client per window.
     public var freshPerWindow: Int
     /// All lookups, cached or not, per client per window.
@@ -34,11 +34,11 @@ public struct AppConfig: Sendable {
         tableName: String? = nil,
         awsRegion: String = "ca-central-1",
         reachCacheTTL: Int = 600,
-        quotesCacheTTL: Int = 900,
+        popularCacheTTL: Int = 900,
         deadlineSeconds: Int = 10,
         upstreamTimeoutSeconds: Int = 4,
         boosterPages: Int = 4,
-        quotesMax: Int = 200,
+        popularMax: Int = 200,
         freshPerWindow: Int = 10,
         totalPerWindow: Int = 60,
         rateWindowSeconds: Int = 600,
@@ -47,11 +47,11 @@ public struct AppConfig: Sendable {
         self.tableName = tableName
         self.awsRegion = awsRegion
         self.reachCacheTTL = reachCacheTTL
-        self.quotesCacheTTL = quotesCacheTTL
+        self.popularCacheTTL = popularCacheTTL
         self.deadlineSeconds = deadlineSeconds
         self.upstreamTimeoutSeconds = upstreamTimeoutSeconds
         self.boosterPages = boosterPages
-        self.quotesMax = quotesMax
+        self.popularMax = popularMax
         self.freshPerWindow = freshPerWindow
         self.totalPerWindow = totalPerWindow
         self.rateWindowSeconds = rateWindowSeconds
@@ -65,11 +65,11 @@ public struct AppConfig: Sendable {
             tableName: (table?.isEmpty ?? true) ? nil : table,
             awsRegion: reader.string(forKey: "aws.region", default: defaults.awsRegion),
             reachCacheTTL: reader.int(forKey: "cache.ttl.reach", default: defaults.reachCacheTTL),
-            quotesCacheTTL: reader.int(forKey: "cache.ttl.quotes", default: defaults.quotesCacheTTL),
+            popularCacheTTL: reader.int(forKey: "cache.ttl.popular", default: defaults.popularCacheTTL),
             deadlineSeconds: reader.int(forKey: "limits.deadline", default: defaults.deadlineSeconds),
             upstreamTimeoutSeconds: reader.int(forKey: "limits.upstream.timeout", default: defaults.upstreamTimeoutSeconds),
             boosterPages: reader.int(forKey: "limits.boosters.pages", default: defaults.boosterPages),
-            quotesMax: min(max(reader.int(forKey: "limits.quotes.max", default: defaults.quotesMax), 1), 1000),
+            popularMax: min(max(reader.int(forKey: "limits.popular.max", default: defaults.popularMax), 1), 400),
             freshPerWindow: reader.int(forKey: "rate.fresh.perWindow", default: defaults.freshPerWindow),
             totalPerWindow: reader.int(forKey: "rate.total.perWindow", default: defaults.totalPerWindow),
             rateWindowSeconds: max(reader.int(forKey: "rate.window", default: defaults.rateWindowSeconds), 1),

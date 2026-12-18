@@ -37,6 +37,7 @@ public protocol MastodonAPI: Sendable {
     func status(host: String, id: String, deadline: Deadline) async throws(MastodonError) -> Status
     func rebloggedBy(host: String, statusID: String, maxPages: Int, deadline: Deadline) async throws(MastodonError) -> Paged<Account>
     func lookupAccount(host: String, acct: String, deadline: Deadline) async throws(MastodonError) -> Account
+    /// The account's most recent posts, newest first, without boosts.
     func accountStatuses(host: String, accountID: String, limit: Int, deadline: Deadline) async throws(MastodonError) -> Paged<Status>
 }
 

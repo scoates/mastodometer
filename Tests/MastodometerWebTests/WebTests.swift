@@ -73,13 +73,27 @@ func account(_ acct: String, followers: Int, note: String = "", noindex: Bool? =
     Account(id: "id-\(acct)", acct: acct, note: note, followersCount: followers, noindex: noindex, indexable: indexable)
 }
 
-func status(_ id: String, by author: Account, reblogs: Int = 0, quotes: Int? = nil, content: String = "<p>hello</p>") -> Status {
+func status(
+    _ id: String,
+    by author: Account,
+    reblogs: Int = 0,
+    favourites: Int = 0,
+    quotes: Int? = nil,
+    content: String = "<p>hello</p>",
+    spoiler: String = "",
+    media: [MediaAttachment] = [],
+    sensitive: Bool = false
+) -> Status {
     Status(
         id: id,
         url: "https://scoat.es/@\(author.acct)/\(id)",
         createdAt: "2025-10-21T15:50:12.000Z",
         content: content,
+        spoilerText: spoiler,
+        sensitive: sensitive,
+        mediaAttachments: media,
         reblogsCount: reblogs,
+        favouritesCount: favourites,
         quotesCount: quotes,
         account: author
     )
@@ -130,7 +144,7 @@ let reachPath = "/reach?url=\(postURL)"
             let response = try await client.execute(uri: reachPath, method: .get)
             #expect(response.status == .ok)
             let html = response.text
-            #expect(html.contains("Post by @sean@scoat.es"))
+            #expect(html.contains("Reach of a post by @sean@scoat.es"))
             #expect(html.contains("@alice@scoat.es"))
             #expect(html.contains("@bob@other.example"))
             #expect(!html.contains("carol"))
@@ -159,8 +173,13 @@ let reachPath = "/reach?url=\(postURL)"
             statusID: "99",
             statusURL: nil,
             statusCreatedAt: "2025-01-01T00:00:00.000Z",
+            body: PostBody(paragraphs: []),
+            spoilerText: "",
+            sensitive: false,
+            media: [],
             quotesCount: nil,
             authorHandle: "sean@scoat.es",
+            authorDisplayName: "",
             authorFollowers: 900,
             authorAllowsStorage: true,
             reblogsCount: 1,
@@ -192,7 +211,7 @@ let reachPath = "/reach?url=\(postURL)"
             #expect(first.text.contains("Fetched just now."))
             let second = try await client.execute(uri: reachPath + "&overlap=0.1", method: .get)
             #expect(second.text.contains("Fetched earlier and cached."))
-            #expect(second.text.contains("Overlap 0.1"))
+            #expect(second.text.contains("Overlap (0.1)"))
         }
         #expect(harness.stub.calls == 1)
     }
@@ -258,68 +277,219 @@ let reachPath = "/reach?url=\(postURL)"
     }
 }
 
-@Suite struct QuotesRouteTests {
-    @Test func listsQuotedPosts() async throws {
+@Suite struct PostDisplayTests {
+    @Test func showsPostTextAndAuthor() async throws {
         let harness = Harness()
-        let sean = account("sean", followers: 10)
-        harness.stub.state.withLock { state in
-            state.accounts["sean"] = sean
-            state.accountStatuses[sean.id] = [
-                status("3", by: sean, quotes: 2, content: "<p>quoted twice</p>"),
-                status("2", by: sean, quotes: 0, content: "<p>never quoted</p>"),
-                status("1", by: sean, quotes: 1, content: "<p>first<br>line two</p>"),
-            ]
+        let author = Account(id: "1", acct: "sean", displayName: "Sean Coates", followersCount: 10)
+        harness.stub.state.withLock {
+            $0.statuses["111"] = status("111", by: author, content: "<p>first<br>line two</p><p>&lt;b&gt;not bold&lt;/b&gt;</p>")
         }
         try await harness.test { client in
-            let response = try await client.execute(uri: "/quotes?url=https://scoat.es/@sean", method: .get)
-            #expect(response.status == .ok)
-            let html = response.text
-            #expect(html.contains("3 posts examined, 2 with quotes."))
-            #expect(html.contains("https://scoat.es/@sean/3/quotes"))
-            #expect(html.contains("first<br>line two"))
-            #expect(!html.contains("never quoted"))
+            let html = try await client.execute(uri: reachPath, method: .get).text
+            #expect(html.contains("Sean Coates"))
+            #expect(html.contains("<p>first<br>line two</p>"))
+            #expect(html.contains("&lt;b&gt;not bold&lt;/b&gt;"))
+            #expect(html.contains("View the original post"))
+        }
+    }
 
-            let all = try await client.execute(uri: "/quotes?url=https://scoat.es/@sean&all=1&limit=2", method: .get)
-            #expect(all.text.contains("2 posts examined, 1 with quotes."))
-            #expect(all.text.contains("never quoted"))
+    @Test func linksMentions() async throws {
+        let harness = Harness()
+        let content = #"<p>Hi <span class="h-card"><a href="https://chaos.social/@foulab" class="u-url mention">@<span>foulab</span></a></span>!</p>"#
+        harness.stub.state.withLock { $0.statuses["111"] = status("111", by: account("sean", followers: 10), content: content) }
+        try await harness.test { client in
+            let html = try await client.execute(uri: reachPath, method: .get).text
+            #expect(html.contains(#"<p>Hi <a href="https://chaos.social/@foulab" rel="nofollow noopener">@foulab</a>!</p>"#))
+        }
+    }
+
+    @Test func foldsTextBehindContentWarning() async throws {
+        let harness = Harness()
+        harness.stub.state.withLock {
+            $0.statuses["111"] = status("111", by: account("sean", followers: 10), content: "<p>spoilers</p>", spoiler: "film ending")
+        }
+        try await harness.test { client in
+            let html = try await client.execute(uri: reachPath, method: .get).text
+            #expect(html.contains("<details><summary>Content warning: film ending</summary><p>spoilers</p></details>"))
+        }
+    }
+}
+
+@Suite struct AttachmentTests {
+    @Test func listsAltTextWithPreviewFoldedAway() async throws {
+        let harness = Harness()
+        let media = [
+            MediaAttachment(
+                kind: .image,
+                url: "https://files.scoat.es/cat.png",
+                previewURL: "https://files.scoat.es/cat-small.png",
+                description: "A cat asleep on a keyboard"
+            ),
+            MediaAttachment(kind: .audio, url: "https://files.scoat.es/purr.mp3", previewURL: nil, description: ""),
+        ]
+        harness.stub.state.withLock {
+            $0.statuses["111"] = status("111", by: account("sean", followers: 10), media: media, sensitive: true)
+        }
+        try await harness.test { client in
+            let response = try await client.execute(uri: reachPath, method: .get)
+            let html = response.text
+            #expect(html.contains("Image</span>: A cat asleep on a keyboard"))
+            #expect(html.contains(#"<a href="https://files.scoat.es/cat.png">Open</a>"#))
+            #expect(html.contains(#"<summary>Load preview (marked sensitive)</summary><img src="https://files.scoat.es/cat-small.png" alt="A cat asleep on a keyboard" loading="lazy">"#))
+            #expect(html.contains("Audio</span><span class=\"muted\"> (no description)</span>"))
+            #expect(response.headers[.contentSecurityPolicy]?.contains("img-src https:") == true)
+        }
+    }
+}
+
+@Suite struct AuthorMismatchTests {
+    /// A truncated ID can name an unrelated older post on the same instance.
+    @Test func refusesPostBySomeoneElse() async throws {
+        let harness = Harness()
+        harness.stub.state.withLock { $0.statuses["111"] = status("111", by: account("someone", followers: 10)) }
+        try await harness.test { client in
+            let response = try await client.execute(uri: reachPath, method: .get)
+            #expect(response.status == .notFound)
+            #expect(response.text.contains("That post isn&#39;t by @sean") || response.text.contains("That post isn't by @sean"))
+            #expect(!response.text.contains("someone"))
+            #expect(response.text.contains(#"value="\#(postURL)""#))
+
+            // The cached snapshot from the first request gets the same check.
+            let again = try await client.execute(uri: reachPath, method: .get)
+            #expect(again.status == .notFound)
+        }
+        #expect(harness.stub.calls == 1)
+    }
+
+    @Test func acceptsRemoteAuthorOnLocalInstance() async throws {
+        let harness = Harness()
+        harness.stub.state.withLock { $0.statuses["111"] = status("111", by: account("Mark@Mastodon.Social", followers: 10)) }
+        try await harness.test { client in
+            let response = try await client.execute(uri: "/reach?url=https://scoat.es/@mark@mastodon.social/111", method: .get)
+            #expect(response.status == .ok)
+        }
+    }
+}
+
+@Suite struct ReachQuotesTests {
+    @Test func showsQuoteCountWithLink() async throws {
+        let harness = Harness()
+        let author = account("sean", followers: 10)
+        harness.stub.state.withLock { $0.statuses["111"] = status("111", by: author, quotes: 2) }
+        try await harness.test { client in
+            let response = try await client.execute(uri: "/reach?url=https://scoat.es/@sean/111", method: .get)
+            #expect(response.status == .ok)
+            #expect(response.text.contains(#"<a href="https://scoat.es/@sean/111/quotes">2</a>"#))
+        }
+    }
+
+    @Test func zeroQuotesHasNoLink() async throws {
+        let harness = Harness()
+        let author = account("sean", followers: 10)
+        harness.stub.state.withLock { $0.statuses["111"] = status("111", by: author, quotes: 0) }
+        try await harness.test { client in
+            let response = try await client.execute(uri: "/reach?url=https://scoat.es/@sean/111", method: .get)
+            #expect(response.status == .ok)
+            #expect(!response.text.contains("/111/quotes"))
+        }
+    }
+
+    @Test func olderInstanceSaysNotReported() async throws {
+        let harness = Harness()
+        let author = account("sean", followers: 10)
+        harness.stub.state.withLock { $0.statuses["111"] = status("111", by: author, quotes: nil) }
+        try await harness.test { client in
+            let response = try await client.execute(uri: "/reach?url=https://scoat.es/@sean/111", method: .get)
+            #expect(response.status == .ok)
+            #expect(response.text.contains("not reported"))
+        }
+    }
+}
+
+@Suite struct PopularRouteTests {
+    func harnessWithPosts(_ build: (Account) -> [Status], sean: Account = account("sean", followers: 10)) -> Harness {
+        let harness = Harness()
+        harness.stub.state.withLock { state in
+            state.accounts["sean"] = sean
+            state.accountStatuses[sean.id] = build(sean)
+        }
+        return harness
+    }
+
+    func order(_ html: String, of markers: [String]) -> [String] {
+        markers.compactMap { marker in html.range(of: marker).map { (marker, $0.lowerBound) } }
+            .sorted { $0.1 < $1.1 }
+            .map(\.0)
+    }
+
+    @Test func sortsWithoutRefetching() async throws {
+        let harness = harnessWithPosts { sean in
+            [
+                status("3", by: sean, reblogs: 1, favourites: 5, content: "<p>post three</p>"),
+                status("2", by: sean, reblogs: 9, favourites: 1, content: "<p>post two</p>"),
+                status("1", by: sean, reblogs: 4, favourites: 7, content: "<p>post one</p>"),
+            ]
+        }
+        let markers = ["post one", "post two", "post three"]
+        try await harness.test { client in
+            let byFavourites = try await client.execute(uri: "/popular?url=https://scoat.es/@sean&sort=favourites", method: .get)
+            #expect(byFavourites.status == .ok)
+            #expect(order(byFavourites.text, of: markers) == ["post one", "post three", "post two"])
+            #expect(byFavourites.text.contains("3 recent posts looked at"))
+            #expect(byFavourites.text.contains("/reach?url=https%3A%2F%2Fscoat.es%2F%40sean%2F1"))
+
+            // Boosts is the default sort.
+            let byBoosts = try await client.execute(uri: "/popular?url=https://scoat.es/@sean", method: .get)
+            #expect(order(byBoosts.text, of: markers) == ["post two", "post one", "post three"])
+            #expect(byBoosts.text.contains("Fetched earlier and cached."))
+
+            let byDate = try await client.execute(uri: "/popular?url=https://scoat.es/@sean&sort=date&limit=2", method: .get)
+            #expect(order(byDate.text, of: markers) == ["post three", "post two"])
         }
         #expect(harness.stub.calls == 2)
     }
 
-    @Test func reportsInstancesWithoutQuoteCounts() async throws {
-        let harness = Harness()
-        let sean = account("sean", followers: 10)
-        harness.stub.state.withLock { state in
-            state.accounts["sean"] = sean
-            state.accountStatuses[sean.id] = [status("1", by: sean, quotes: nil)]
+    @Test func shortListLinksToFullList() async throws {
+        let harness = harnessWithPosts { sean in
+            (1...30).map { status(String($0), by: sean, favourites: $0, content: "<p>post \($0)</p>") }
         }
         try await harness.test { client in
-            let response = try await client.execute(uri: "/quotes?url=https://scoat.es/@sean", method: .get)
-            #expect(response.status == .badGateway)
-            #expect(response.text.contains("older than Mastodon 4.5"))
+            let short = try await client.execute(uri: "/popular?url=https://scoat.es/@sean&sort=favourites", method: .get)
+            #expect(short.text.contains("<p>post 30</p>"))
+            #expect(!short.text.contains("<p>post 5</p>"))
+            #expect(short.text.contains("Show all 30 posts"))
+
+            let all = try await client.execute(uri: "/popular?url=https://scoat.es/@sean&sort=favourites&all=1", method: .get)
+            #expect(all.text.contains("<p>post 5</p>"))
         }
     }
 
     @Test func storageOnlyOptOutIsShownButNotArchived() async throws {
-        let harness = Harness()
-        let sean = account("sean", followers: 10, indexable: false)
-        harness.stub.state.withLock { state in
-            state.accounts["sean"] = sean
-            state.accountStatuses[sean.id] = [status("1", by: sean, quotes: 1)]
-        }
+        let harness = harnessWithPosts({ sean in [status("1", by: sean, favourites: 1)] }, sean: account("sean", followers: 10, indexable: false))
         try await harness.test { client in
-            let response = try await client.execute(uri: "/quotes?url=https://scoat.es/@sean", method: .get)
+            let response = try await client.execute(uri: "/popular?url=https://scoat.es/@sean", method: .get)
             #expect(response.status == .ok)
         }
         let archived = await harness.store.allKeys().filter { $0.pk.hasPrefix("ACCT#") || $0.pk.hasPrefix("STATUS#") }
         #expect(archived.isEmpty)
     }
 
+    @Test func archivesFavouriteCounts() async throws {
+        let harness = harnessWithPosts { sean in [status("1", by: sean, reblogs: 2, favourites: 3)] }
+        try await harness.test { client in
+            _ = try await client.execute(uri: "/popular?url=https://scoat.es/@sean", method: .get)
+        }
+        let meta = try #require(await harness.store.get(StoreKey(pk: "STATUS#scoat.es#1", sk: "META")))
+        #expect(meta["favouritesCount"] == .number(3))
+        #expect(meta["schema"] == .number(1))
+        #expect(await harness.store.get(StoreKey(pk: "ACCT#sean@scoat.es", sk: "AUTHORED#scoat.es#1")) != nil)
+    }
+
     @Test func noindexAccountIsRefused() async throws {
         let harness = Harness()
         harness.stub.state.withLock { $0.accounts["sean"] = account("sean", followers: 10, noindex: true) }
         try await harness.test { client in
-            let response = try await client.execute(uri: "/quotes?url=https://scoat.es/@sean", method: .get)
+            let response = try await client.execute(uri: "/popular?url=https://scoat.es/@sean", method: .get)
             #expect(response.status == .forbidden)
         }
         #expect(harness.stub.calls == 1)
@@ -332,14 +502,14 @@ let reachPath = "/reach?url=\(postURL)"
             let response = try await client.execute(uri: "/", method: .get)
             #expect(response.status == .ok)
             #expect(response.text.contains(#"action="/reach""#))
-            #expect(response.text.contains(#"action="/quotes""#))
+            #expect(response.text.contains(#"action="/popular""#))
         }
     }
 
     @Test func robotsDisallowsResultPages() async throws {
         try await Harness().test { client in
             let response = try await client.execute(uri: "/robots.txt", method: .get)
-            #expect(response.text == "User-agent: *\nDisallow: /reach\nDisallow: /quotes\n")
+            #expect(response.text == "User-agent: *\nDisallow: /reach\nDisallow: /popular\n")
         }
     }
 }
@@ -351,11 +521,11 @@ let reachPath = "/reach?url=\(postURL)"
             "TABLE_NAME": "mastodometer-Table",
             "AWS_REGION": "ca-central-1",
             "CACHE_TTL_REACH": "61",
-            "CACHE_TTL_QUOTES": "62",
+            "CACHE_TTL_POPULAR": "62",
             "LIMITS_DEADLINE": "9",
             "LIMITS_UPSTREAM_TIMEOUT": "3",
             "LIMITS_BOOSTERS_PAGES": "2",
-            "LIMITS_QUOTES_MAX": "120",
+            "LIMITS_POPULAR_MAX": "120",
             "RATE_FRESH_PER_WINDOW": "5",
             "RATE_TOTAL_PER_WINDOW": "50",
             "RATE_WINDOW": "300",
@@ -364,11 +534,11 @@ let reachPath = "/reach?url=\(postURL)"
         let config = AppConfig(reader: ConfigReader(provider: provider))
         #expect(config.tableName == "mastodometer-Table")
         #expect(config.reachCacheTTL == 61)
-        #expect(config.quotesCacheTTL == 62)
+        #expect(config.popularCacheTTL == 62)
         #expect(config.deadlineSeconds == 9)
         #expect(config.upstreamTimeoutSeconds == 3)
         #expect(config.boosterPages == 2)
-        #expect(config.quotesMax == 120)
+        #expect(config.popularMax == 120)
         #expect(config.freshPerWindow == 5)
         #expect(config.totalPerWindow == 50)
         #expect(config.rateWindowSeconds == 300)

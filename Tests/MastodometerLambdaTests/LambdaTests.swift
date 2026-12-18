@@ -49,7 +49,7 @@ struct OnePost: MastodonAPI {
             }
             try await client.execute(uri: "/reach?url=https://scoat.es/@sean/111", method: .get) { reach in
                 #expect(reach.statusCode == .ok)
-                #expect(reach.body?.contains("Post by @sean@scoat.es") == true)
+                #expect(reach.body?.contains("Reach of a post by @sean@scoat.es") == true)
             }
         }
         // HummingbirdLambdaTesting's synthetic events come from 91.64.117.86.

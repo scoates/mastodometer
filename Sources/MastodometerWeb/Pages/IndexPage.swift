@@ -3,66 +3,70 @@ import MastodometerCore
 
 struct ReachForm: HTML, Sendable {
     let action: String
+    var heading = "Estimate a post's reach"
     var url = ""
     var parameters = ReachParameters.default
 
     var body: some HTML {
-        form(.action(action), .method(.get)) {
-            h2 { "Reach of a post" }
-            label(.for("reach-url")) { "Post URL" }
-            input(
-                .type(.url),
-                .id("reach-url"),
-                .name("url"),
-                .value(url),
-                .placeholder("https://mastodon.social/@Gargron/110000000000000000"),
-                .required
-            )
-            label(.for("overlap")) { "Audience overlap (0 to 1)" }
-            input(.type(.number), .id("overlap"), .name("overlap"), .value(String(parameters.overlap)), .min(0), .max(1), .step(0.05))
-            label(.for("decay")) { "Per-boost decay (0 to 1)" }
-            input(.type(.number), .id("decay"), .name("decay"), .value(String(parameters.decayRate)), .min(0), .max(1), .step(0.01))
-            button(.type(.submit)) { "Estimate reach" }
-        }
-    }
-}
-
-struct QuotesForm: HTML, Sendable {
-    let action: String
-    var url = ""
-    var limit = 100
-    var maxLimit = 200
-    var showAll = false
-
-    var body: some HTML {
-        form(.action(action), .method(.get)) {
-            h2 { "Posts with quotes" }
-            label(.for("quotes-url")) { "Profile URL" }
-            input(.type(.url), .id("quotes-url"), .name("url"), .value(url), .placeholder("https://scoat.es/@sean"), .required)
-            label(.for("limit")) { "Recent posts to examine (1 to \(maxLimit))" }
-            input(.type(.number), .id("limit"), .name("limit"), .value(String(limit)), .min(1), .max(maxLimit), .step(1))
-            label {
-                if showAll {
-                    input(.type(.checkbox), .name("all"), .value("1"), .checked)
-                } else {
-                    input(.type(.checkbox), .name("all"), .value("1"))
-                }
-                " Also list posts with no quotes"
+        form(.action(action), .method(.get), .class("reach-form")) {
+            h2 { heading }
+            div(.class("field")) {
+                label(.for("reach-url")) { "Post URL" }
+                input(
+                    .type(.url),
+                    .id("reach-url"),
+                    .name("url"),
+                    .value(url),
+                    .placeholder("https://scoat.es/@sean/117560590615911138"),
+                    .required
+                )
             }
-            button(.type(.submit)) { "Find quotes" }
+            div(.class("field-row")) {
+                div(.class("field")) {
+                    label(.for("overlap")) { "Audience overlap" }
+                    input(
+                        .type(.number),
+                        .id("overlap"),
+                        .name("overlap"),
+                        .value(String(parameters.overlap)),
+                        .min(0),
+                        .max(1),
+                        .step(0.05),
+                        .custom(name: "aria-describedby", value: "overlap-hint")
+                    )
+                    p(.class("hint"), .id("overlap-hint")) { "0 to 1. The share of a booster's followers who already saw the post." }
+                }
+                div(.class("field")) {
+                    label(.for("decay")) { "Per-boost decay" }
+                    input(
+                        .type(.number),
+                        .id("decay"),
+                        .name("decay"),
+                        .value(String(parameters.decayRate)),
+                        .min(0),
+                        .max(1),
+                        .step(0.01),
+                        .custom(name: "aria-describedby", value: "decay-hint")
+                    )
+                    p(.class("hint"), .id("decay-hint")) { "0 to 1. Each later booster counts this much less than the one before." }
+                }
+            }
+            button(.type(.submit)) { "Estimate reach" }
         }
     }
 }
 
 struct IndexPage: HTML, Sendable {
     let paths: Paths
-    let maxQuotes: Int
+    let maxPopular: Int
 
     var body: some HTML {
         Layout(title: "Mastodometer", paths: paths, noindex: false) {
-            p { "Estimate how far a Mastodon post travelled, or find which of an account's posts were quoted." }
+            p(.class("lede")) {
+                "Estimate how many people saw a Mastodon post, or find an account's most favourited and boosted recent posts."
+            }
             ReachForm(action: paths.reach)
-            QuotesForm(action: paths.quotes, maxLimit: maxQuotes)
+            PopularForm(action: paths.popular, maxLimit: maxPopular)
         }
     }
 }

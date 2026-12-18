@@ -16,12 +16,12 @@ public struct PageController: Sendable {
     }
 
     static var paths: Paths {
-        Paths(home: $Routing.index.path, reach: $Routing.reach.path, quotes: $Routing.quotes.path)
+        Paths(home: $Routing.index.path, reach: $Routing.reach.path, popular: $Routing.popular.path)
     }
 
     @GET("/")
     @Sendable func index(request: Request, context: Context) async throws -> Response {
-        HTMLResponse { IndexPage(paths: Self.paths, maxQuotes: app.config.quotesMax) }
+        HTMLResponse { IndexPage(paths: Self.paths, maxPopular: app.config.popularMax) }
             .response(from: request, context: context)
     }
 
@@ -47,18 +47,19 @@ public struct PageController: Sendable {
             }
             .response(from: request, context: context)
         } catch let error as AppError {
-            return errorResponse(error, request: request, context: context)
+            return errorResponse(error, url: url, request: request, context: context)
         }
     }
 
-    @GET("/quotes")
-    @Sendable func quotes(request: Request, context: Context) async throws -> Response {
+    @GET("/popular")
+    @Sendable func popular(request: Request, context: Context) async throws -> Response {
         let query = request.uri.queryParameters
         let url = query.get("url") ?? ""
-        let maxLimit = app.config.quotesMax
+        let maxLimit = app.config.popularMax
         let limit = min(max(query.get("limit", as: Int.self) ?? min(100, maxLimit), 1), maxLimit)
+        let sort = query.get("sort").flatMap(PopularSort.init(rawValue:)) ?? .boosts
         let showAll = ["1", "on", "true"].contains(query.get("all") ?? "")
-        context.logger.debug("quotes request", metadata: ["url": "\(url)", "limit": "\(limit)"])
+        context.logger.debug("popular request", metadata: ["url": "\(url)", "limit": "\(limit)", "sort": "\(sort)"])
         do {
             let reference: AccountReference
             do {
@@ -66,15 +67,14 @@ public struct PageController: Sendable {
             } catch {
                 throw AppError.badInput(Self.describe(error, expecting: "a profile URL like https://scoat.es/@sean"))
             }
-            let served = try await app.quotes(reference, client: Self.client(context))
+            let served = try await app.popular(reference, client: Self.client(context))
             return HTMLResponse(additionalHeaders: Self.resultHeaders) {
-                QuotesPage(
+                PopularPage(
                     paths: Self.paths,
                     url: url,
                     snapshot: served.snapshot,
-                    limit: limit,
+                    options: PopularOptions(sort: sort, limit: limit, showAll: showAll),
                     maxLimit: maxLimit,
-                    showAll: showAll,
                     cached: served.cached
                 )
             }
@@ -86,7 +86,7 @@ public struct PageController: Sendable {
 
     @GET("/robots.txt")
     @Sendable func robots(request: Request, context: Context) async throws -> Response {
-        let body = "User-agent: *\nDisallow: \(Self.$Routing.reach.path)\nDisallow: \(Self.$Routing.quotes.path)\n"
+        let body = "User-agent: *\nDisallow: \(Self.$Routing.reach.path)\nDisallow: \(Self.$Routing.popular.path)\n"
         return Response(
             status: .ok,
             headers: [.contentType: "text/plain; charset=utf-8"],
@@ -94,14 +94,14 @@ public struct PageController: Sendable {
         )
     }
 
-    func errorResponse(_ error: AppError, request: Request, context: Context) -> Response {
+    func errorResponse(_ error: AppError, url: String? = nil, request: Request, context: Context) -> Response {
         context.logger.debug("error page", metadata: ["error": "\(error)"])
         var headers: HTTPFields = [.cacheControl: "no-store"]
         if error == .rateLimited {
             headers[.retryAfter] = String(app.config.rateWindowSeconds)
         }
         return HTMLResponse(status: .init(code: error.status), additionalHeaders: headers) {
-            ErrorPage(paths: Self.paths, error: error)
+            ErrorPage(paths: Self.paths, error: error, url: url)
         }
         .response(from: request, context: context)
     }

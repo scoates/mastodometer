@@ -10,12 +10,16 @@ import MastodometerCore
 /// - `ACCT#<handle>` / `AUTHORED#<host>#<id>`: a post by this account
 /// - `ACCT#<booster>` / `BOOSTED#<author>#<host>#<id>`
 /// - `ACCT#<author>` / `BOOSTEDBY#<booster>#<host>#<id>`
-/// - `STATUS#<host>#<id>` / `META`: author, reblogsCount, quotesCount, createdAt
+/// - `STATUS#<host>#<id>` / `META`: author, reblogsCount, favouritesCount,
+///   quotesCount, createdAt
 /// - `STATUS#<host>#<id>` / `BOOST#<booster>`
 ///
 /// Each boost is written from both accounts' sides so either one can be purged
-/// with a partition query.
+/// with a partition query. Every item carries `schema`, so a later version can
+/// tell old items from new ones without rewriting the table.
 struct Archive: Sendable {
+    static let schemaVersion = 1
+
     let store: any Store
     let logger: Logger
 
@@ -66,7 +70,7 @@ struct Archive: Sendable {
         await write(items)
     }
 
-    func record(_ snapshot: QuotesSnapshot, now: Date) async {
+    func record(_ snapshot: PopularSnapshot, now: Date) async {
         guard snapshot.allowsStorage else {
             logger.debug("account opted out of storage; not archiving", metadata: ["handle": "\(snapshot.handle)"])
             return
@@ -74,18 +78,19 @@ struct Archive: Sendable {
         let seen = Int(now.timeIntervalSince1970)
         let author = snapshot.handle.lowercased()
         var items = [profile(handle: author, followers: snapshot.followersCount, seen: seen)]
-        for status in snapshot.statuses {
+        for post in snapshot.posts {
             items.append(
                 statusMeta(
-                    pk: Self.statusPK(host: snapshot.host, id: status.id),
+                    pk: Self.statusPK(host: snapshot.host, id: post.id),
                     author: author,
-                    reblogsCount: status.reblogsCount,
-                    quotesCount: status.quotesCount,
-                    createdAt: status.createdAt,
+                    reblogsCount: post.reblogsCount,
+                    favouritesCount: post.favouritesCount,
+                    quotesCount: nil,
+                    createdAt: post.createdAt,
                     seen: seen
                 )
             )
-            items.append(authored(author: author, host: snapshot.host, id: status.id))
+            items.append(authored(author: author, host: snapshot.host, id: post.id))
         }
         await write(items)
     }
@@ -151,13 +156,24 @@ struct Archive: Sendable {
         )
     }
 
-    func statusMeta(pk: String, author: String, reblogsCount: Int, quotesCount: Int?, createdAt: String, seen: Int) -> StoreItem {
+    func statusMeta(
+        pk: String,
+        author: String,
+        reblogsCount: Int,
+        favouritesCount: Int? = nil,
+        quotesCount: Int?,
+        createdAt: String,
+        seen: Int
+    ) -> StoreItem {
         var attributes: [String: StoreValue] = [
             "author": .string(author),
             "reblogsCount": .number(reblogsCount),
             "createdAt": .string(createdAt),
             "fetchedAt": .number(seen),
         ]
+        if let favouritesCount {
+            attributes["favouritesCount"] = .number(favouritesCount)
+        }
         if let quotesCount {
             attributes["quotesCount"] = .number(quotesCount)
         }
@@ -169,7 +185,9 @@ struct Archive: Sendable {
     func write(_ items: [StoreItem]) async {
         var unique: [StoreKey: StoreItem] = [:]
         for item in items {
-            unique[item.key] = item
+            var attributes = item.attributes
+            attributes["schema"] = .number(Self.schemaVersion)
+            unique[item.key] = StoreItem(key: item.key, attributes: attributes)
         }
         do {
             try await store.put(unique.values.sorted { $0.key < $1.key })

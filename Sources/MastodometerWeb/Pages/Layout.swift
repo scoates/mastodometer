@@ -4,7 +4,7 @@ import Elementary
 public struct Paths: Sendable {
     let home: String
     let reach: String
-    let quotes: String
+    let popular: String
 }
 
 struct Layout<Content: HTML & Sendable>: HTMLDocument, Sendable {
@@ -32,13 +32,14 @@ struct Layout<Content: HTML & Sendable>: HTMLDocument, Sendable {
     }
 
     var body: some HTML {
-        header {
+        header(.class("site-header")) {
             a(.href(paths.home), .class("brand")) { "Mastodometer" }
+            span(.class("tagline")) { "Reach and popularity for Mastodon posts" }
         }
         main {
             content
         }
-        footer {
+        footer(.class("site-footer")) {
             p {
                 "Accounts that tag their profile #nobot or #nobots, or turn off search indexing, are not looked up. "
                 "Accounts that turn off discovery or indexing aren't stored."
@@ -49,21 +50,99 @@ struct Layout<Content: HTML & Sendable>: HTMLDocument, Sendable {
 
 enum Stylesheet {
     static let css = """
-        body { font-family: system-ui, sans-serif; max-width: 46rem; margin: 0 auto; padding: 1rem; line-height: 1.5; }
-        header { margin-bottom: 1.5rem; }
-        .brand { font-weight: bold; font-size: 1.25rem; text-decoration: none; }
-        form { margin-bottom: 2rem; padding: 1rem; border: 1px solid #8884; border-radius: 0.5rem; }
-        label { display: block; margin-top: 0.5rem; }
-        input[type=url] { width: 100%; box-sizing: border-box; }
-        button { margin-top: 0.75rem; }
-        table { border-collapse: collapse; }
-        td, th { padding: 0.2rem 0.75rem 0.2rem 0; text-align: left; }
-        td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
-        .notice { padding: 0.5rem 0.75rem; border-left: 4px solid #c90; background: #c901; }
-        .error { border-left-color: #c33; background: #c331; }
-        .post { border-top: 1px solid #8884; padding-top: 0.5rem; margin-top: 1rem; }
-        .meta { color: #666; font-size: 0.9rem; }
-        footer { margin-top: 3rem; color: #666; font-size: 0.85rem; }
+        :root {
+          color-scheme: light dark;
+          --bg: #f7f6f2; --surface: #ffffff; --text: #1c1c1a; --muted: #66645e;
+          --line: #dcd9d0; --accent: #0b6e4f; --on-accent: #ffffff;
+          --notice: #a86b00; --notice-bg: #fbf3e2; --error: #b3261e; --error-bg: #fbe9e7;
+        }
+        @media (prefers-color-scheme: dark) {
+          :root {
+            --bg: #141413; --surface: #1d1d1b; --text: #ebe9e3; --muted: #a19e95;
+            --line: #353430; --accent: #5fbf97; --on-accent: #0d1f18;
+            --notice: #e0b35c; --notice-bg: #2a2416; --error: #f08a80; --error-bg: #2d1a18;
+          }
+        }
+        *, *::before, *::after { box-sizing: border-box; }
+        body {
+          margin: 0; background: var(--bg); color: var(--text);
+          font: 1rem/1.55 system-ui, -apple-system, "Segoe UI", sans-serif;
+        }
+        .site-header, main, .site-footer { max-width: 42rem; margin: 0 auto; padding: 0 1.25rem; }
+        .site-header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.75rem; padding-top: 1.5rem; padding-bottom: 1rem; border-bottom: 1px solid var(--line); }
+        .brand { font-weight: 700; font-size: 1.2rem; color: var(--text); text-decoration: none; letter-spacing: -0.01em; }
+        .tagline { color: var(--muted); font-size: 0.9rem; }
+        main { padding-top: 1.5rem; padding-bottom: 2rem; }
+        h1 { font-size: 1.5rem; line-height: 1.25; margin: 0 0 1rem; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+        h2 { font-size: 1.1rem; margin: 2rem 0 0.75rem; }
+        a { color: var(--accent); text-underline-offset: 0.15em; }
+        p { margin: 0 0 0.75rem; }
+        .lede { font-size: 1.1rem; }
+        .muted, .meta { color: var(--muted); }
+        .meta { font-size: 0.9rem; }
+
+        .post { background: var(--surface); border: 1px solid var(--line); border-radius: 0.6rem; padding: 1rem 1.1rem; margin-bottom: 1.5rem; overflow-wrap: anywhere; }
+        .post-author { margin-bottom: 0.5rem; }
+        .post-author .name { font-weight: 600; }
+        .post-author .handle { color: var(--muted); }
+        .post .empty { color: var(--muted); font-style: italic; }
+        .attachments { list-style: none; margin: 0.5rem 0 0; padding: 0; font-size: 0.95rem; }
+        .attachments li { padding: 0.4rem 0; border-top: 1px dashed var(--line); }
+        .attachments .kind { font-weight: 600; }
+        .media summary { cursor: pointer; color: var(--accent); font-size: 0.9rem; margin-top: 0.25rem; }
+        .media img { display: block; max-width: 100%; max-height: 28rem; height: auto; margin-top: 0.5rem; border-radius: 0.4rem; background: var(--line); }
+        .post > details > summary { cursor: pointer; font-weight: 600; margin-bottom: 0.5rem; }
+        .post-meta { color: var(--muted); font-size: 0.9rem; margin: 0.75rem 0 0; padding-top: 0.6rem; border-top: 1px solid var(--line); }
+
+        .result { margin: 1.5rem 0; }
+        .result-label { color: var(--muted); font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.06em; margin: 0; }
+        .result-value { font-size: 2.6rem; font-weight: 700; line-height: 1.15; margin: 0.1rem 0 0.25rem; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+        .result-detail { color: var(--muted); }
+
+        .stats { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0 0 1.5rem; }
+        .stats div { flex: 1 1 6.5rem; background: var(--surface); border: 1px solid var(--line); border-radius: 0.5rem; padding: 0.6rem 0.8rem; display: flex; flex-direction: column; }
+        .stats dt { color: var(--muted); font-size: 0.85rem; line-height: 1.3; }
+        .stats dd { margin: auto 0 0; padding-top: 0.5rem; text-align: right; font-size: 1.9rem; font-weight: 650; line-height: 1.1; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+
+        table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+        th, td { text-align: left; padding: 0.4rem 0.5rem 0.4rem 0; border-bottom: 1px solid var(--line); }
+        th { color: var(--muted); font-weight: 500; font-size: 0.85rem; }
+        td { overflow-wrap: anywhere; }
+        .num { text-align: right; padding-right: 0; white-space: nowrap; }
+
+        .sort { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; margin: 1rem 0; }
+        .sort a { padding: 0.25rem 0.7rem; border: 1px solid var(--line); border-radius: 999px; text-decoration: none; font-size: 0.9rem; }
+        .sort a[aria-current] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+        .post-list { list-style: none; margin: 0; padding: 0; }
+        .post-list .post { margin-bottom: 0.75rem; }
+        .counts { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; color: var(--muted); font-size: 0.9rem; font-variant-numeric: tabular-nums; }
+        .counts strong { color: var(--text); font-size: 1.05rem; }
+
+        .explainer { margin: 1.5rem 0 1rem; }
+        .explainer summary { cursor: pointer; color: var(--accent); }
+        .explainer p { margin-top: 0.5rem; }
+
+        .notice { padding: 0.6rem 0.8rem; border-left: 4px solid var(--notice); background: var(--notice-bg); border-radius: 0 0.4rem 0.4rem 0; }
+        .notice.error { border-left-color: var(--error); background: var(--error-bg); }
+
+        .reach-form { margin-top: 2rem; padding: 1.1rem; background: var(--surface); border: 1px solid var(--line); border-radius: 0.6rem; }
+        .reach-form h2 { margin-top: 0; }
+        .field { margin-bottom: 0.9rem; }
+        .field-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 0 1rem; }
+        label { display: block; font-weight: 600; font-size: 0.95rem; margin-bottom: 0.3rem; }
+        input, select { font: inherit; color: inherit; width: 100%; height: 2.6rem; margin: 0; padding: 0 0.6rem; background: var(--bg); border: 1px solid var(--line); border-radius: 0.4rem; }
+        select {
+          appearance: none; padding-right: 2rem;
+          background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+          background-position: right 1rem center, right calc(1rem - 5px) center;
+          background-size: 5px 5px; background-repeat: no-repeat;
+        }
+        input:focus-visible, button:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+        .hint { color: var(--muted); font-size: 0.85rem; margin: 0.3rem 0 0; }
+        button { font: inherit; font-weight: 600; color: var(--on-accent); background: var(--accent); border: 0; border-radius: 0.4rem; padding: 0.55rem 1.1rem; cursor: pointer; }
+        button:hover { filter: brightness(1.08); }
+
+        .site-footer { color: var(--muted); font-size: 0.85rem; padding-top: 1rem; padding-bottom: 2rem; border-top: 1px solid var(--line); }
         """
 }
 

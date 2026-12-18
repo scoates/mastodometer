@@ -1,15 +1,23 @@
+import Foundation
 import Testing
 @testable import MastodometerCore
 
 @Suite struct StatusReferenceTests {
     @Test func parsesProfileStyleURL() throws {
         let ref = try StatusReference(url: "https://mastodon.social/@Gargron/110000000000000000")
-        #expect(ref == StatusReference(host: "mastodon.social", statusID: "110000000000000000"))
+        #expect(ref == StatusReference(host: "mastodon.social", statusID: "110000000000000000", user: "Gargron"))
+        #expect(ref.expectedHandle == "gargron@mastodon.social")
     }
 
     @Test func parsesActivityPubStyleURL() throws {
         let ref = try StatusReference(url: "https://scoat.es/users/sean/statuses/1234/")
-        #expect(ref == StatusReference(host: "scoat.es", statusID: "1234"))
+        #expect(ref == StatusReference(host: "scoat.es", statusID: "1234", user: "sean"))
+    }
+
+    @Test func keepsRemoteUser() throws {
+        let ref = try StatusReference(url: "https://scoat.es/@markstory@mastodon.social/117773756792059529")
+        #expect(ref.statusID == "117773756792059529")
+        #expect(ref.expectedHandle == "markstory@mastodon.social")
     }
 
     @Test func lowercasesHost() throws {
@@ -169,6 +177,56 @@ import Testing
     @Test func clampsParameters() {
         let parameters = ReachParameters(overlap: 3, decayRate: -1)
         #expect(parameters == ReachParameters(overlap: 1, decayRate: 0))
+    }
+}
+
+@Suite struct AttachmentDecodingTests {
+    @Test func keepsHTTPSURLsOnlyAndCapsCount() throws {
+        let attachment = #"{"type": "image", "url": "https://files.scoat.es/a.png", "preview_url": "javascript:alert(1)", "description": "alt"}"#
+        let json = #"""
+            {"id": "1", "created_at": "2026-12-12T14:15:11.987Z", "content": "", "sensitive": true,
+             "account": {"id": "1", "acct": "sean"},
+             "media_attachments": [\#(attachment), \#(attachment), \#(attachment), \#(attachment), \#(attachment),
+               {"type": "something-new", "url": null, "remote_url": "https://elsewhere.example/b.png", "description": null}]}
+            """#
+        let status = try MastodonJSON.decoder().decode(Status.self, from: Data(json.utf8))
+        #expect(status.sensitive)
+        #expect(status.mediaAttachments.count == 4)
+        #expect(status.mediaAttachments[0] == MediaAttachment(kind: .image, url: "https://files.scoat.es/a.png", previewURL: nil, description: "alt"))
+    }
+
+    @Test func fallsBackToRemoteURLAndUnknownKind() throws {
+        let json = #"""
+            {"id": "1", "created_at": "2026-12-12T14:15:11.987Z", "account": {"id": "1", "acct": "sean"},
+             "media_attachments": [{"type": "something-new", "url": null, "remote_url": "https://elsewhere.example/b.png"}]}
+            """#
+        let status = try MastodonJSON.decoder().decode(Status.self, from: Data(json.utf8))
+        #expect(status.mediaAttachments == [MediaAttachment(kind: .unknown, url: "https://elsewhere.example/b.png", previewURL: nil, description: "")])
+    }
+}
+
+@Suite struct PostBodyTests {
+    @Test func keepsHTTPSLinksAndLineStructure() {
+        let html = #"<p>Hi <a href="https://chaos.social/@foulab" class="mention">@<span>foulab</span></a> &amp; <a href="javascript:alert(1)">bad</a><br>two</p><p></p><p>three</p>"#
+        let body = PostBody.parse(html)
+        #expect(body.paragraphs == [
+            [[.text("Hi "), .link(text: "@foulab", href: "https://chaos.social/@foulab"), .text(" & bad")], [.text("two")]],
+            [[.text("three")]],
+        ])
+        #expect(body.plainText == "Hi @foulab & bad\ntwo\n\nthree")
+    }
+
+    @Test func truncationKeepsLinkTarget() {
+        let body = PostBody.parse(#"<p>see <a href="https://scoat.es/@sean">https://scoat.es/@sean</a> now</p>"#)
+        #expect(body.truncated(to: 10).paragraphs == [[[.text("see "), .link(text: "https:", href: "https://scoat.es/@sean"), .text("…")]]])
+        #expect(body.truncated(to: 100) == body)
+    }
+}
+
+@Suite struct TruncationTests {
+    @Test func cutsLongTextAtLimit() {
+        #expect(Lookups.truncated("abc def ghi", to: 8) == "abc def…")
+        #expect(Lookups.truncated("short", to: 8) == "short")
     }
 }
 

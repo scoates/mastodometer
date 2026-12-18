@@ -17,6 +17,120 @@ struct CompletenessNotice: HTML, Sendable {
     }
 }
 
+/// The post's author, text and date, as plain text. Links, mentions and
+/// attachments aren't rendered; the content warning, if any, folds the text away.
+struct PostView: HTML, Sendable {
+    let snapshot: ReachSnapshot
+
+    var body: some HTML {
+        article(.class("post")) {
+            p(.class("post-author")) {
+                if !snapshot.authorDisplayName.isEmpty {
+                    span(.class("name")) { snapshot.authorDisplayName }
+                    " "
+                }
+                span(.class("handle")) { "@\(snapshot.authorHandle)" }
+            }
+            if snapshot.spoilerText.isEmpty {
+                PostText(content: snapshot.body)
+            } else {
+                details {
+                    summary { "Content warning: \(snapshot.spoilerText)" }
+                    PostText(content: snapshot.body)
+                }
+            }
+            AttachmentList(media: snapshot.media, sensitive: snapshot.sensitive)
+            p(.class("post-meta")) {
+                "Posted "
+                time(.custom(name: "datetime", value: snapshot.statusCreatedAt)) { Format.timestamp(snapshot.statusCreatedAt) }
+                if let statusURL = snapshot.statusURL {
+                    " · "
+                    a(.href(statusURL)) { "View the original post" }
+                }
+            }
+        }
+    }
+}
+
+/// Each attachment's kind and alt text, a link to the file, and its preview
+/// image folded inside `<details>`. The image is lazy, so browsers don't fetch it
+/// from the media host until the visitor opens it.
+struct AttachmentList: HTML, Sendable {
+    let media: [MediaAttachment]
+    let sensitive: Bool
+
+    var body: some HTML {
+        if !media.isEmpty {
+            ul(.class("attachments")) {
+                for item in media {
+                    li {
+                        span(.class("kind")) { Self.label(item.kind) }
+                        if item.description.isEmpty {
+                            span(.class("muted")) { " (no description)" }
+                        } else {
+                            ": \(item.description)"
+                        }
+                        if let url = item.url {
+                            " · "
+                            a(.href(url)) { "Open" }
+                        }
+                        if let preview = item.previewURL {
+                            details(.class("media")) {
+                                summary { sensitive ? "Load preview (marked sensitive)" : "Load preview" }
+                                img(.src(preview), .alt(item.description), .custom(name: "loading", value: "lazy"))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    static func label(_ kind: MediaAttachment.Kind) -> String {
+        switch kind {
+            case .image:
+                "Image"
+            case .gifv:
+                "GIF"
+            case .video:
+                "Video"
+            case .audio:
+                "Audio"
+            case .unknown:
+                "Attachment"
+        }
+    }
+}
+
+/// A post body as paragraphs, with `<br>` between lines and its https links.
+struct PostText: HTML, Sendable {
+    let content: PostBody
+
+    var body: some HTML {
+        if content.isEmpty {
+            p(.class("empty")) { "(no text)" }
+        } else {
+            for paragraph in content.paragraphs {
+                p {
+                    for (index, line) in paragraph.enumerated() {
+                        if index > 0 {
+                            br()
+                        }
+                        for inline in line {
+                            switch inline {
+                                case .text(let text):
+                                    text
+                                case .link(let text, let href):
+                                    a(.href(href), .custom(name: "rel", value: "nofollow noopener")) { text }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 struct ReachPage: HTML, Sendable {
     let paths: Paths
     let url: String
@@ -27,145 +141,94 @@ struct ReachPage: HTML, Sendable {
     var body: some HTML {
         let estimate = snapshot.estimate(parameters)
         Layout(title: "Reach of a post by @\(snapshot.authorHandle)", paths: paths) {
-            h1 { "Post by @\(snapshot.authorHandle)" }
-            if let statusURL = snapshot.statusURL {
-                p(.class("meta")) {
-                    a(.href(statusURL)) { statusURL }
-                    " · \(Format.timestamp(snapshot.statusCreatedAt))"
-                }
-            }
+            h1 { "Reach of a post by @\(snapshot.authorHandle)" }
+            PostView(snapshot: snapshot)
             CompletenessNotice(
                 completeness: snapshot.completeness,
                 cappedText: "Only the first \(Format.number(snapshot.boosters.count + snapshot.excludedBoosters)) boosters were read."
             )
-            table {
-                tr {
-                    th { "Author followers" }
-                    td(.class("num")) { Format.number(snapshot.authorFollowers) }
+            section(.class("result")) {
+                p(.class("result-label")) { "Estimated reach" }
+                p(.class("result-value")) { "\(Format.number(estimate.estimated)) people" }
+                p(.class("result-detail")) {
+                    "At most \(Format.number(estimate.naiveUpperBound)) if none of these accounts share any followers."
                 }
-                tr {
-                    th { "Boosts" }
-                    td(.class("num")) { Format.number(snapshot.reblogsCount) }
+            }
+            dl(.class("stats")) {
+                div {
+                    dt { "Author followers" }
+                    dd { Format.number(snapshot.authorFollowers) }
                 }
-                tr {
-                    th { "Boosters counted" }
-                    td(.class("num")) { Format.number(snapshot.boosters.count) }
+                div {
+                    dt { "Boosts" }
+                    dd { Format.number(snapshot.reblogsCount) }
+                }
+                div {
+                    dt { "Boosters counted" }
+                    dd { Format.number(snapshot.boosters.count) }
                 }
                 if snapshot.excludedBoosters > 0 {
-                    tr {
-                        th { "Boosters excluded (opted out)" }
-                        td(.class("num")) { Format.number(snapshot.excludedBoosters) }
+                    div {
+                        dt { "Boosters excluded (opted out)" }
+                        dd { Format.number(snapshot.excludedBoosters) }
                     }
                 }
-                tr {
-                    th { "Naive upper bound" }
-                    td(.class("num")) { Format.number(estimate.naiveUpperBound) }
-                }
-                tr {
-                    th { "Estimated reach" }
-                    td(.class("num")) {
-                        strong { Format.number(estimate.estimated) }
+                div {
+                    dt { "Quotes" }
+                    dd {
+                        if let quotesCount = snapshot.quotesCount {
+                            if quotesCount > 0, let statusURL = snapshot.statusURL {
+                                a(.href("\(statusURL)/quotes")) { Format.number(quotesCount) }
+                            } else {
+                                Format.number(quotesCount)
+                            }
+                        } else {
+                            span(.class("muted")) { "not reported" }
+                        }
                     }
                 }
             }
             if !estimate.topBoosters.isEmpty {
                 h2 { "Top boosters by followers" }
-                table {
-                    for booster in estimate.topBoosters {
+                table(.class("boosters")) {
+                    thead {
                         tr {
-                            td(.class("num")) { Format.number(booster.followersCount) }
-                            td { "@\(booster.handle)" }
+                            th { "Account" }
+                            th(.class("num")) { "Followers" }
+                        }
+                    }
+                    tbody {
+                        for booster in estimate.topBoosters {
+                            tr {
+                                td { "@\(booster.handle)" }
+                                td(.class("num")) { Format.number(booster.followersCount) }
+                            }
                         }
                     }
                 }
             }
+            details(.class("explainer")) {
+                summary { "How this is estimated" }
+                p {
+                    "The estimate starts with the author's followers and adds each counted booster's followers, discounted twice. "
+                    "Overlap (\(parameters.overlap)) is the share of a booster's followers assumed to have seen the post already. "
+                    "Decay (\(parameters.decayRate)) multiplies each later booster's contribution again, in the order the instance lists them. "
+                    "Quotes, replies and boosts of boosts aren't counted."
+                }
+            }
             p(.class("meta")) {
-                "Overlap \(parameters.overlap), decay \(parameters.decayRate). "
                 cached ? "Fetched earlier and cached." : "Fetched just now."
             }
-            ReachForm(action: paths.reach, url: url, parameters: parameters)
+            ReachForm(action: paths.reach, heading: "Adjust or look up another post", url: url, parameters: parameters)
         }
-    }
-}
-
-struct QuotesPage: HTML, Sendable {
-    static let textLimit = 400
-
-    let paths: Paths
-    let url: String
-    let snapshot: QuotesSnapshot
-    let limit: Int
-    let maxLimit: Int
-    let showAll: Bool
-    let cached: Bool
-
-    var body: some HTML {
-        let examined = Array(snapshot.statuses.prefix(limit))
-        let quoted = examined.filter { ($0.quotesCount ?? 0) > 0 }
-        let listed = showAll ? examined : quoted
-        Layout(title: "Quotes of posts by @\(snapshot.handle)", paths: paths) {
-            h1 { "@\(snapshot.handle)" }
-            if examined.isEmpty {
-                p { "@\(snapshot.handle) has no posts to examine." }
-            } else {
-                p { "\(examined.count) posts examined, \(quoted.count) with quotes." }
-                if examined.count < limit {
-                    CompletenessNotice(completeness: snapshot.completeness, cappedText: "")
-                }
-                for status in listed {
-                    QuotedStatusView(status: status)
-                }
-            }
-            p(.class("meta")) { cached ? "Fetched earlier and cached." : "Fetched just now." }
-            QuotesForm(action: paths.quotes, url: url, limit: limit, maxLimit: maxLimit, showAll: showAll)
-        }
-    }
-}
-
-struct QuotedStatusView: HTML, Sendable {
-    let status: QuotedStatus
-
-    var body: some HTML {
-        let count = status.quotesCount ?? 0
-        div(.class("post")) {
-            p(.class("meta")) {
-                "\(Format.timestamp(status.createdAt)) · \(Format.number(count)) \(count == 1 ? "quote" : "quotes")"
-            }
-            if status.text.isEmpty {
-                p { em { "(no text)" } }
-            } else {
-                for paragraph in Self.truncated(status.text).components(separatedBy: "\n\n") {
-                    p {
-                        let lines = paragraph.components(separatedBy: "\n")
-                        for (index, line) in lines.enumerated() {
-                            if index > 0 {
-                                br()
-                            }
-                            line
-                        }
-                    }
-                }
-            }
-            if let url = status.url {
-                let target = count > 0 ? "\(url)/quotes" : url
-                p { a(.href(target)) { target } }
-            }
-        }
-    }
-
-    /// Port of quotefinder.py's `format_text` truncation.
-    static func truncated(_ text: String) -> String {
-        guard text.count > QuotesPage.textLimit else {
-            return text
-        }
-        let prefix = text.prefix(QuotesPage.textLimit)
-        return String(prefix.reversed().drop(while: \.isWhitespace).reversed()) + "…"
     }
 }
 
 struct ErrorPage: HTML, Sendable {
     let paths: Paths
     let error: AppError
+    /// The URL the visitor entered, offered back in the form for correction.
+    var url: String?
 
     var title: String {
         switch error {
@@ -177,12 +240,12 @@ struct ErrorPage: HTML, Sendable {
                 "Slow down"
             case .notFound:
                 "Not found"
+            case .authorMismatch(let user, _, _):
+                "That post isn't by @\(user)"
             case .timedOut:
                 "The instance took too long"
             case .upstream:
                 "The instance had a problem"
-            case .quotesUnsupported:
-                "Quote counts unavailable"
         }
     }
 
@@ -196,12 +259,12 @@ struct ErrorPage: HTML, Sendable {
                 "Too many lookups from your address. Wait a few minutes and try again."
             case .notFound:
                 "The instance says that post or account doesn't exist, or isn't public."
+            case .authorMismatch(_, let host, let statusID):
+                "On \(host), post \(statusID) belongs to a different account. The URL may have been cut off; check that the number matches the post you meant."
             case .timedOut:
                 "The instance didn't answer in time. Try again shortly."
             case .upstream(let detail):
                 detail
-            case .quotesUnsupported(let host):
-                "\(host) doesn't report quote counts; it runs a version older than Mastodon 4.5."
         }
     }
 
@@ -209,7 +272,11 @@ struct ErrorPage: HTML, Sendable {
         Layout(title: title, paths: paths) {
             h1 { title }
             p(.class("notice error")) { message }
-            p { a(.href(paths.home)) { "Start over" } }
+            if let url, error != .rateLimited {
+                ReachForm(action: paths.reach, heading: "Try again", url: url)
+            } else {
+                p { a(.href(paths.home)) { "Start over" } }
+            }
         }
     }
 }

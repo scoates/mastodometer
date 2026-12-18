@@ -8,9 +8,10 @@ public enum AppError: Error, Equatable, Sendable {
     case optedOut(handle: String)
     case rateLimited
     case notFound
+    /// The post with that ID isn't by the account named in the URL.
+    case authorMismatch(user: String, host: String, statusID: String)
     case timedOut
     case upstream(String)
-    case quotesUnsupported(host: String)
 
     var status: Int {
         switch self {
@@ -18,11 +19,11 @@ public enum AppError: Error, Equatable, Sendable {
                 400
             case .optedOut:
                 403
-            case .notFound:
+            case .notFound, .authorMismatch:
                 404
             case .rateLimited:
                 429
-            case .upstream, .quotesUnsupported:
+            case .upstream:
                 502
             case .timedOut:
                 504
@@ -36,8 +37,8 @@ public struct Served<Snapshot: Sendable>: Sendable {
     public let cached: Bool
 }
 
-/// The app's services and the lookup flow shared by both pages: rate limit,
-/// cache, fetch with a deadline, purge opted-out accounts, archive, cache.
+/// The app's services and the lookup flow: rate limit, cache, fetch with a
+/// deadline, purge opted-out accounts, archive, cache.
 public struct Mastodometer: Sendable {
     public let api: any MastodonAPI
     public let config: AppConfig
@@ -63,7 +64,7 @@ public struct Mastodometer: Sendable {
     }
 
     public func reach(_ reference: StatusReference, client: String) async throws(AppError) -> Served<ReachSnapshot> {
-        try await serve(
+        let served = try await serve(
             key: ResultCache.reachKey(reference),
             ttl: config.reachCacheTTL,
             client: client,
@@ -79,18 +80,24 @@ public struct Mastodometer: Sendable {
             completeness: \.completeness,
             record: { snapshot, now in await archive.record(snapshot, now: now) }
         )
+        // Checked after the cache too, since the cache key is the ID alone.
+        if let expected = reference.expectedHandle, served.snapshot.authorHandle.lowercased() != expected {
+            logger.debug("author mismatch", metadata: ["expected": "\(expected)", "id": "\(reference.statusID)"])
+            throw .authorMismatch(user: reference.user ?? expected, host: reference.host, statusID: reference.statusID)
+        }
+        return served
     }
 
-    public func quotes(_ reference: AccountReference, client: String) async throws(AppError) -> Served<QuotesSnapshot> {
-        let served = try await serve(
-            key: ResultCache.quotesKey(reference),
-            ttl: config.quotesCacheTTL,
+    public func popular(_ reference: AccountReference, client: String) async throws(AppError) -> Served<PopularSnapshot> {
+        try await serve(
+            key: ResultCache.popularKey(reference),
+            ttl: config.popularCacheTTL,
             client: client,
             fetch: { deadline in
-                try await Lookups.quotes(
+                try await Lookups.popular(
                     reference,
                     api: api,
-                    maxStatuses: config.quotesMax,
+                    maxStatuses: config.popularMax,
                     deadline: deadline,
                     logger: logger
                 )
@@ -98,10 +105,6 @@ public struct Mastodometer: Sendable {
             completeness: \.completeness,
             record: { snapshot, now in await archive.record(snapshot, now: now) }
         )
-        if !served.snapshot.statuses.isEmpty && !served.snapshot.reportsQuotes {
-            throw .quotesUnsupported(host: reference.host)
-        }
-        return served
     }
 
     func serve<Snapshot: Codable & Sendable>(

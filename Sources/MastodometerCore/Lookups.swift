@@ -20,8 +20,16 @@ public struct ReachSnapshot: Codable, Sendable, Equatable {
     public let statusID: String
     public let statusURL: String?
     public let statusCreatedAt: String
+    /// Post text and links. Cached with the snapshot, never archived.
+    public let body: PostBody
+    /// The content warning; empty when there is none.
+    public let spoilerText: String
+    public let sensitive: Bool
+    public let media: [MediaAttachment]
+    /// Nil when the instance doesn't report quotes (older than Mastodon 4.5).
     public let quotesCount: Int?
     public let authorHandle: String
+    public let authorDisplayName: String
     public let authorFollowers: Int
     public let authorAllowsStorage: Bool
     public let reblogsCount: Int
@@ -37,25 +45,30 @@ public struct ReachSnapshot: Codable, Sendable, Equatable {
     }
 }
 
-public struct QuotedStatus: Codable, Sendable, Equatable {
+/// One of an account's posts, as listed on the popular-posts page.
+public struct PopularPost: Codable, Sendable, Equatable {
     public let id: String
     public let url: String?
     public let createdAt: String
-    public let text: String
+    /// Post text and links, cut to `Lookups.popularTextLimit` characters to keep
+    /// the cached snapshot small.
+    public let body: PostBody
+    public let spoilerText: String
+    public let sensitive: Bool
+    public let media: [MediaAttachment]
     public let reblogsCount: Int
-    public let quotesCount: Int?
+    public let favouritesCount: Int
 }
 
-/// What the quotes page needs. This is the value that gets cached.
-public struct QuotesSnapshot: Codable, Sendable, Equatable {
+/// What the popular-posts page needs. This is the value that gets cached.
+public struct PopularSnapshot: Codable, Sendable, Equatable {
     public let host: String
     public let handle: String
+    public let displayName: String
     public let followersCount: Int
     public let allowsStorage: Bool
     /// The account's own recent posts, newest first, without boosts.
-    public let statuses: [QuotedStatus]
-    /// False when no status carried `quotes_count` (instance older than Mastodon 4.5).
-    public let reportsQuotes: Bool
+    public let posts: [PopularPost]
     public let completeness: Completeness
     public let fetchedAt: Date
 }
@@ -68,6 +81,8 @@ public struct LookupResult<Snapshot: Sendable>: Sendable {
 }
 
 public enum Lookups {
+    public static let popularTextLimit = 280
+
     /// Fetches a post and its boosters. Throws `OptedOutError` if the author has a
     /// hard opt-out; boosters with one are counted in `excludedBoosters` and dropped.
     public static func reach(
@@ -128,10 +143,15 @@ public enum Lookups {
         let snapshot = ReachSnapshot(
             host: reference.host,
             statusID: reference.statusID,
-            statusURL: status.url,
+            statusURL: httpsURL(status.url),
             statusCreatedAt: status.createdAt,
+            body: PostBody.parse(status.content),
+            spoilerText: status.spoilerText,
+            sensitive: status.sensitive,
+            media: status.mediaAttachments,
             quotesCount: status.quotesCount,
             authorHandle: authorHandle,
+            authorDisplayName: author.displayName,
             authorFollowers: author.followersCount,
             authorAllowsStorage: authorOptOut.allowsStorage,
             reblogsCount: status.reblogsCount,
@@ -143,15 +163,15 @@ public enum Lookups {
         return LookupResult(snapshot: snapshot, optedOutHandles: optedOut)
     }
 
-    /// Fetches an account's recent posts (port of quotefinder.py's lookup and
-    /// `fetch_statuses`). Throws `OptedOutError` if the account has a hard opt-out.
-    public static func quotes(
+    /// Fetches an account's recent posts. Throws `OptedOutError` if the account
+    /// has a hard opt-out.
+    public static func popular(
         _ reference: AccountReference,
         api: some MastodonAPI,
         maxStatuses: Int,
         deadline: Deadline,
         logger: Logger
-    ) async throws -> LookupResult<QuotesSnapshot> {
+    ) async throws -> LookupResult<PopularSnapshot> {
         let account = try await api.lookupAccount(host: reference.host, acct: reference.acct, deadline: deadline)
         let handle = account.handle(on: reference.host)
         let optOut = OptOut.classify(account)
@@ -166,28 +186,40 @@ public enum Lookups {
             limit: maxStatuses,
             deadline: deadline
         )
-        let statuses = page.items.map { status in
-            QuotedStatus(
+        let posts = page.items.map { status in
+            PopularPost(
                 id: status.id,
-                url: status.url,
+                url: httpsURL(status.url),
                 createdAt: status.createdAt,
-                text: HTMLText.strip(status.content),
+                body: PostBody.parse(status.content).truncated(to: popularTextLimit),
+                spoilerText: status.spoilerText,
+                sensitive: status.sensitive,
+                media: status.mediaAttachments,
                 reblogsCount: status.reblogsCount,
-                quotesCount: status.quotesCount
+                favouritesCount: status.favouritesCount
             )
         }
-        logger.debug("statuses", metadata: ["count": "\(statuses.count)", "completeness": "\(page.completeness)"])
+        logger.debug("statuses", metadata: ["count": "\(posts.count)", "completeness": "\(page.completeness)"])
 
-        let snapshot = QuotesSnapshot(
+        let snapshot = PopularSnapshot(
             host: reference.host,
             handle: handle,
+            displayName: account.displayName,
             followersCount: account.followersCount,
             allowsStorage: optOut.allowsStorage,
-            statuses: statuses,
-            reportsQuotes: page.items.contains { $0.quotesCount != nil },
+            posts: posts,
             completeness: page.completeness,
             fetchedAt: Date()
         )
         return LookupResult(snapshot: snapshot, optedOutHandles: optOut == .none ? [] : [handle])
+    }
+
+    /// `text` cut to `limit` characters, without trailing whitespace, plus an ellipsis.
+    static func truncated(_ text: String, to limit: Int) -> String {
+        guard text.count > limit else {
+            return text
+        }
+        let prefix = text.prefix(limit)
+        return String(prefix.reversed().drop(while: \.isWhitespace).reversed()) + "…"
     }
 }
