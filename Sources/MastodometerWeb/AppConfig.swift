@@ -50,7 +50,7 @@ public struct AppConfig: Sendable {
         upstreamTimeoutSeconds: Int = 4,
         boosterPages: Int = 4,
         popularMax: Int = 200,
-        popularBrowserMax: Int = 2000,
+        popularBrowserMax: Int = 10_000,
         freshPerWindow: Int = 10,
         totalPerWindow: Int = 60,
         rateWindowSeconds: Int = 600,

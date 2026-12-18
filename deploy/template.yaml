@@ -203,7 +203,7 @@ Resources:
           LIMITS_UPSTREAM_TIMEOUT: "4"
           LIMITS_BOOSTERS_PAGES: "4"
           LIMITS_POPULAR_MAX: "200"
-          LIMITS_POPULAR_BROWSER_MAX: "2000"
+          LIMITS_POPULAR_BROWSER_MAX: "10000"
           LOG_LEVEL: !Ref LogLevel
 
   HttpApi:

@@ -5,7 +5,8 @@ import Foundation
 /// - swaps a submitted form's button for a spinner and disables it;
 /// - on the popular-posts page, pages the account's posts from its server's
 ///   Mastodon API in the visitor's browser, shows progress, keeps the posts
-///   in `sessionStorage` for 15 minutes, ranks them, and asks
+///   in `sessionStorage` for 15 minutes (with text only for posts that can
+///   reach a list, so large accounts fit), ranks them, and asks
 ///   `/popular/render` to lay out the list.
 ///
 /// `Tests/js/app.test.mjs` runs the `Popular` functions under Node; it reads
@@ -91,6 +92,34 @@ enum AppScript {
           },
 
           /**
+           * A copy for `sessionStorage`, which holds about 5 MB. Posts in the
+           * top `keep` by boosts, by favourites or by date keep their text and
+           * attachments; the rest keep only what ranking needs, marked `trimmed`.
+           */
+          trimmed: function (posts, keep) {
+            var full = {};
+            function mark(key) {
+              posts.map(function (post, index) { return { post: post, index: index }; })
+                .sort(function (a, b) { return (b.post[key] - a.post[key]) || (a.index - b.index); })
+                .slice(0, keep)
+                .forEach(function (item) { full[item.index] = true; });
+            }
+            mark("reblogs_count");
+            mark("favourites_count");
+            for (var i = 0; i < Math.min(keep, posts.length); i++) { full[i] = true; }
+            return posts.map(function (post, index) {
+              if (full[index]) { return post; }
+              return {
+                id: post.id,
+                created_at: post.created_at,
+                reblogs_count: post.reblogs_count,
+                favourites_count: post.favourites_count,
+                trimmed: true
+              };
+            });
+          },
+
+          /**
            * The posts to list: the `limit` most recent, sorted most first with
            * ties in newest-first order (as the server sorts), cut to
            * `shortList`, or `maxRender` when showing all.
@@ -160,6 +189,12 @@ enum AppScript {
           async function render() {
             var options = params();
             var picked = Popular.select(loaded.posts, options.sort, options.limit, options.all, 25, 500);
+            if (picked.listed.some(function (post) { return post.trimmed; })) {
+              // Stored without the text this list needs; page again.
+              await load(options);
+              if (!loaded) { return; }
+              picked = Popular.select(loaded.posts, options.sort, options.limit, options.all, 25, 500);
+            }
             var response;
             try {
               response = await fetch(data.render, {
@@ -200,14 +235,13 @@ enum AppScript {
             if (loaded) { render(); }
           });
 
-          (async function () {
-            var options = params();
-            var previous = stored();
-            if (previous && (previous.posts.length >= options.limit || previous.stopped !== "limit")) {
-              loaded = previous;
-              render();
-              return;
-            }
+          /** Pages the posts, keeping them in `loaded` and a trimmed copy in storage. */
+          async function load(options) {
+            root.hidden = false;
+            bar.hidden = false;
+            stopButton.hidden = false;
+            stopButton.disabled = false;
+            stopRequested = false;
             var expected = Number(data.expected).toLocaleString("en-CA");
             var result = await Popular.collect({
               fetch: window.fetch.bind(window),
@@ -222,12 +256,25 @@ enum AppScript {
               }
             });
             if (result.stopped === "failed") {
+              loaded = null;
               fail("Your browser couldn't fetch posts from " + data.host + ".");
               return;
             }
             loaded = { at: Date.now(), posts: result.posts, stopped: result.stopped };
-            if (result.stopped !== "stopped" && result.stopped !== "error") { store(loaded); }
-            render();
+            if (result.stopped !== "stopped" && result.stopped !== "error") {
+              store({ at: loaded.at, posts: Popular.trimmed(loaded.posts, 500), stopped: loaded.stopped });
+            }
+          }
+
+          (async function () {
+            var options = params();
+            var previous = stored();
+            if (previous && (previous.posts.length >= options.limit || previous.stopped !== "limit")) {
+              loaded = previous;
+            } else {
+              await load(options);
+            }
+            if (loaded) { render(); }
           })();
         }
 

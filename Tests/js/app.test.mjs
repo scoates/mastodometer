@@ -106,6 +106,17 @@ test("ranks like the server: most first, ties newest first", () => {
   assert.deepEqual(Popular.select(posts, "date", 10, true, 3, 500).listed.map((post) => post.id), ["5", "4", "3", "2", "1"]);
 });
 
+test("trims stored posts that can't reach a list", () => {
+  // Newest first: 6 has the most boosts, 2 the most favourites.
+  const posts = [status(6, 0, 9), status(5), status(4), status(3), status(2, 8, 0), status(1)];
+  const stored = Popular.trimmed(posts, 2);
+  const full = stored.filter((post) => !post.trimmed).map((post) => post.id);
+  assert.deepEqual(full.sort(), ["2", "5", "6"]);
+  assert.equal(stored[3].content, undefined);
+  assert.equal(stored[3].favourites_count, 0);
+  assert.equal(stored.length, posts.length);
+});
+
 test("keeps only the fields the list needs", () => {
   const full = { ...status(7, 2, 1), account: { id: "x" }, media_attachments: [1, 2, 3, 4, 5].map((n) => ({ type: "image", url: `https://cdn/${n}`, meta: {} })) };
   const compact = Popular.compact(full);

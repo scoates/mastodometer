@@ -7,9 +7,9 @@ A web app with two tools for public Fediverse data:
 
 ## Popular posts are fetched by the visitor's browser
 
-The server looks up the account (one request, cached) and applies the opt-out rules, then sends a page whose script (`/app.js`) pages the account's posts from its server's Mastodon API, 40 at a time, in the visitor's browser. Mastodon and Akkoma send CORS headers that allow this, including `Link` for paging. The page shows progress and a button to stop early. Paging stops at `limit` (default and maximum 2,000, `LIMITS_POPULAR_BROWSER_MAX`), at the last page, or when the server's `X-RateLimit-Remaining` drops below 50.
+The server looks up the account (one request, cached) and applies the opt-out rules, then sends a page whose script (`/app.js`) pages the account's posts from its server's Mastodon API, 40 at a time, in the visitor's browser. Mastodon and Akkoma send CORS headers that allow this, including `Link` for paging. The page shows progress and a button to stop early. Paging stops at `limit` (default and maximum 10,000, `LIMITS_POPULAR_BROWSER_MAX`), at the last page, or when the server's `X-RateLimit-Remaining` drops below 50, which on Mastodon (300 requests per 5 minutes per IP) comes at about the same point. The requests come from the visitor's own connection.
 
-The browser keeps the posts in `sessionStorage` for 15 minutes, ranks them, and posts the ones to show to `/popular/render`, which cleans and lays them out like posts fetched here and keeps nothing. That endpoint only accepts JSON, which a form on another site can't send. Sort and "show all" links re-render in place.
+The browser keeps the posts in `sessionStorage` for 15 minutes, with text and attachments only for the top 500 by boosts, by favourites and by date, so large accounts fit in its 5 MB; if a list after a reload needs a trimmed post, it pages again. It ranks the posts and posts the ones to show to `/popular/render`, which cleans and lays them out like posts fetched here and keeps nothing. That endpoint only accepts JSON, which a form on another site can't send. Sort and "show all" links re-render in place.
 
 Without JavaScript, a `<noscript>` refresh sends the visitor to the same URL with `fetch=server`, where this site fetches up to 200 posts as before.
 
@@ -48,7 +48,7 @@ Each result page has an "Opt-outs" section naming the settings that kept the acc
 ## Limits
 
 - 10 seconds of upstream work per request, 4 seconds per upstream call. Results cut short by the deadline are shown with a notice and not cached.
-- Up to 4 pages of 80 boosters. Popular posts: up to 2,000 recent posts fetched by the browser, or 200 (`limit`, default 100) fetched here for visitors without JavaScript.
+- Up to 4 pages of 80 boosters. Popular posts: up to 10,000 recent posts fetched by the browser, or 200 (`limit`, default 100) fetched here for visitors without JavaScript.
 - Results are cached for 10 minutes (reach) and 15 minutes (popular posts). `overlap`, `decay`, `sort`, `limit` and `all` are applied to the cached data, so changing them doesn't refetch.
 - Per client IP, per 10-minute window: 60 lookups, of which 10 may miss the cache. Client IPs are stored only as an HMAC.
 - API Gateway throttles all traffic to 5 requests per second (burst 10).

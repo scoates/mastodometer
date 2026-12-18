@@ -654,7 +654,7 @@ let reachPath = "/reach/scoat.es/@sean/111"
         let harness = Harness()
         try await harness.test { client in
             let defaults = try await client.execute(
-                uri: "/popular?url=https%3A%2F%2Fscoat.es%2F%40sean&limit=2000&sort=boosts",
+                uri: "/popular?url=https%3A%2F%2Fscoat.es%2F%40sean&limit=10000&sort=boosts",
                 method: .get
             )
             #expect(defaults.headers[.location] == "/popular/scoat.es/@sean")
@@ -890,7 +890,7 @@ let reachPath = "/reach/scoat.es/@sean/111"
             #expect(html.contains(#"id="popular-loader""#))
             #expect(html.contains(#"data-host="scoat.es""#))
             #expect(html.contains(#"data-account-id="id-sean""#))
-            #expect(html.contains(#"data-expected="2000""#))
+            #expect(html.contains(#"data-expected="3728""#))
             #expect(html.contains(#"data-render="/popular/render""#))
             #expect(html.contains("3,728 posts, boosts and replies"))
             #expect(html.contains(#"<noscript><meta http-equiv="refresh" content="0;url=/popular/scoat.es/@sean?fetch=server&amp;sort=date"></noscript>"#))
@@ -910,7 +910,7 @@ let reachPath = "/reach/scoat.es/@sean/111"
 
     static func renderBody(posts: [String], sort: String = "favourites", stopped: String = "complete", examined: Int? = nil) -> ByteBuffer {
         ByteBuffer(string: """
-            {"handle":"sean@scoat.es","url":"https://scoat.es/@sean","sort":"\(sort)","limit":2000,"all":false,
+            {"handle":"sean@scoat.es","url":"https://scoat.es/@sean","sort":"\(sort)","limit":10000,"all":false,
             "examined":\(examined ?? posts.count),"stopped":"\(stopped)","posts":[\(posts.joined(separator: ","))]}
             """)
     }
