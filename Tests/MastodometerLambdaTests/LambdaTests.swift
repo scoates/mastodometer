@@ -47,7 +47,7 @@ struct OnePost: MastodonAPI {
                 #expect(index.statusCode == .ok)
                 #expect(index.body?.contains(#"action="/reach""#) == true)
             }
-            try await client.execute(uri: "/reach?url=https://scoat.es/@sean/111", method: .get) { reach in
+            try await client.execute(uri: "/reach/scoat.es/@sean/111", method: .get) { reach in
                 #expect(reach.statusCode == .ok)
                 #expect(reach.body?.contains("Reach of a post by @sean@scoat.es") == true)
             }

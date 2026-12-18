@@ -25,21 +25,34 @@ public struct PageController: Sendable {
             .response(from: request, context: context)
     }
 
+    /// `/reach?url=…`, from the form. Redirects to the path form when the URL
+    /// allows it.
     @GET("/reach")
     @Sendable func reach(request: Request, context: Context) async throws -> Response {
         let query = request.uri.queryParameters
-        let url = query.get("url") ?? ""
-        let parameters = ReachParameters(
-            overlap: query.get("overlap", as: Double.self) ?? ReachParameters.default.overlap,
-            decayRate: query.get("decay", as: Double.self) ?? ReachParameters.default.decayRate
-        )
+        let url = Links.normalized(query.get("url") ?? "")
+        let parameters = Self.reachParameters(request)
+        if Links.pathForm(url) != nil, (try? StatusReference(url: url)) != nil {
+            return Self.redirect(Links.reach(Self.paths.reach, url: url, parameters: parameters), context: context)
+        }
+        return await renderReach(url: url, parameters: parameters, request: request, context: context)
+    }
+
+    /// `/reach/<post URL without https://>`. Registered in `AppRouter`, since
+    /// the macro router has no catch-all routes.
+    @Sendable func reachFromPath(request: Request, context: Context) async throws -> Response {
+        let url = Links.url(fromPath: request.uri.path, base: Self.paths.reach) ?? ""
+        return await renderReach(url: url, parameters: Self.reachParameters(request), request: request, context: context)
+    }
+
+    func renderReach(url: String, parameters: ReachParameters, request: Request, context: Context) async -> Response {
         context.logger.debug("reach request", metadata: ["url": "\(url)"])
         do {
             let reference: StatusReference
             do {
                 reference = try StatusReference(url: url)
             } catch {
-                throw AppError.badInput(Self.describe(error, expecting: "a post URL like https://mastodon.social/@Gargron/110000000000000000"))
+                throw AppError.badInput(Self.describe(error, expecting: "a post URL like https://scoat.es/@sean/117560590615911138"))
             }
             let served = try await app.reach(reference, client: Self.client(context))
             return HTMLResponse(additionalHeaders: Self.resultHeaders) {
@@ -48,18 +61,33 @@ public struct PageController: Sendable {
             .response(from: request, context: context)
         } catch let error as AppError {
             return errorResponse(error, url: url, request: request, context: context)
+        } catch {
+            return errorResponse(.upstream(String(describing: error)), url: url, request: request, context: context)
         }
     }
 
+    /// `/popular?url=…`, from the form. Redirects to the path form when the URL
+    /// allows it.
     @GET("/popular")
     @Sendable func popular(request: Request, context: Context) async throws -> Response {
         let query = request.uri.queryParameters
-        let url = query.get("url") ?? ""
-        let maxLimit = app.config.popularMax
-        let limit = min(max(query.get("limit", as: Int.self) ?? min(100, maxLimit), 1), maxLimit)
-        let sort = query.get("sort").flatMap(PopularSort.init(rawValue:)) ?? .boosts
-        let showAll = ["1", "on", "true"].contains(query.get("all") ?? "")
-        context.logger.debug("popular request", metadata: ["url": "\(url)", "limit": "\(limit)", "sort": "\(sort)"])
+        let url = Links.normalized(query.get("url") ?? "")
+        let options = popularOptions(request)
+        if Links.pathForm(url) != nil, (try? AccountReference(url: url)) != nil {
+            let target = Links.popular(Self.paths.popular, url: url, options: options, defaultLimit: defaultPopularLimit)
+            return Self.redirect(target, context: context)
+        }
+        return await renderPopular(url: url, options: options, request: request, context: context)
+    }
+
+    /// `/popular/<profile URL without https://>`. Registered in `AppRouter`.
+    @Sendable func popularFromPath(request: Request, context: Context) async throws -> Response {
+        let url = Links.url(fromPath: request.uri.path, base: Self.paths.popular) ?? ""
+        return await renderPopular(url: url, options: popularOptions(request), request: request, context: context)
+    }
+
+    func renderPopular(url: String, options: PopularOptions, request: Request, context: Context) async -> Response {
+        context.logger.debug("popular request", metadata: ["url": "\(url)", "limit": "\(options.limit)", "sort": "\(options.sort)"])
         do {
             let reference: AccountReference
             do {
@@ -73,15 +101,44 @@ public struct PageController: Sendable {
                     paths: Self.paths,
                     url: url,
                     snapshot: served.snapshot,
-                    options: PopularOptions(sort: sort, limit: limit, showAll: showAll),
-                    maxLimit: maxLimit,
+                    options: options,
+                    maxLimit: app.config.popularMax,
                     cached: served.cached
                 )
             }
             .response(from: request, context: context)
         } catch let error as AppError {
             return errorResponse(error, request: request, context: context)
+        } catch {
+            return errorResponse(.upstream(String(describing: error)), request: request, context: context)
         }
+    }
+
+    var defaultPopularLimit: Int {
+        PopularOptions.defaultLimit(max: app.config.popularMax)
+    }
+
+    func popularOptions(_ request: Request) -> PopularOptions {
+        let query = request.uri.queryParameters
+        let maxLimit = app.config.popularMax
+        return PopularOptions(
+            sort: query.get("sort").flatMap(PopularSort.init(rawValue:)) ?? .boosts,
+            limit: min(max(query.get("limit", as: Int.self) ?? defaultPopularLimit, 1), maxLimit),
+            showAll: ["1", "on", "true"].contains(query.get("all") ?? "")
+        )
+    }
+
+    static func reachParameters(_ request: Request) -> ReachParameters {
+        let query = request.uri.queryParameters
+        return ReachParameters(
+            overlap: query.get("overlap", as: Double.self) ?? ReachParameters.default.overlap,
+            decayRate: query.get("decay", as: Double.self) ?? ReachParameters.default.decayRate
+        )
+    }
+
+    static func redirect(_ location: String, context: Context) -> Response {
+        context.logger.debug("redirect", metadata: ["location": "\(location)"])
+        return Response(status: .movedPermanently, headers: [.location: location])
     }
 
     @GET("/robots.txt")

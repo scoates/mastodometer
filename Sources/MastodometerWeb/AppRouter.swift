@@ -23,7 +23,10 @@ public enum AppRouter {
     public static func build(app: Mastodometer) -> Router<AppRequestContext> {
         let router = Router(context: AppRequestContext.self)
         router.add(middleware: SecurityHeadersMiddleware())
-        router.addRoutes(PageController(app: app).$routes)
+        let controller = PageController(app: app)
+        router.addRoutes(controller.$routes)
+        router.get("\(PageController.paths.reach)/**", use: controller.reachFromPath)
+        router.get("\(PageController.paths.popular)/**", use: controller.popularFromPath)
         return router
     }
 

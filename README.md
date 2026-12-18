@@ -2,8 +2,10 @@
 
 A web app with two tools for public Mastodon data:
 
-- **Reach** (`/reach?url=<post URL>`): estimates how many people a post reached, from the author's followers and the followers of each booster. Port of `mastodometer.py`.
-- **Popular posts** (`/popular?url=<profile URL>`): an account's recent posts, without boosts of other people's posts, sorted by favourites, boosts or date. The 25 at the top of the order are listed, or all of them with `all=1`. Each links to its reach estimate.
+- **Reach** (`/reach/<post URL without https://>`): estimates how many people a post reached, from the author's followers and the followers of each booster. Port of `mastodometer.py`.
+- **Popular posts** (`/popular/<profile URL without https://>`): an account's recent posts, without boosts of other people's posts, sorted by favourites, boosts or date. The 25 at the top of the order are listed, or all of them with `all=1`. Each links to its reach estimate.
+
+The forms submit `?url=`, which redirects (301) to the path form, leaving out options set to their defaults. URLs with `%`, `?` or `#` stay in `?url=` form. A URL without a scheme gets `https://`. HEAD requests are answered as GET without the body.
 
 The reach page shows the post's text with its links (other formatting is dropped, and only https links are kept), behind its content warning if it has one, and its quote count, on instances running Mastodon 4.5 or later. Quotes aren't part of the estimate. If the username in the URL doesn't match the post's author, which happens when an ID is cut short, the lookup is refused.
 

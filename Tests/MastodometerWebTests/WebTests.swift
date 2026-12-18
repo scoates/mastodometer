@@ -123,7 +123,7 @@ extension TestResponse {
 }
 
 let postURL = "https://scoat.es/@sean/111"
-let reachPath = "/reach?url=\(postURL)"
+let reachPath = "/reach/scoat.es/@sean/111"
 
 @Suite struct ReachRouteTests {
     @Test func rendersEstimateAndArchivesStorableAccounts() async throws {
@@ -209,7 +209,7 @@ let reachPath = "/reach?url=\(postURL)"
         try await harness.test { client in
             let first = try await client.execute(uri: reachPath, method: .get)
             #expect(first.text.contains("Fetched just now."))
-            let second = try await client.execute(uri: reachPath + "&overlap=0.1", method: .get)
+            let second = try await client.execute(uri: reachPath + "?overlap=0.1", method: .get)
             #expect(second.text.contains("Fetched earlier and cached."))
             #expect(second.text.contains("Overlap (0.1)"))
         }
@@ -225,14 +225,14 @@ let reachPath = "/reach?url=\(postURL)"
         }
         try await harness.test { client in
             for id in ["1", "2"] {
-                let response = try await client.execute(uri: "/reach?url=https://scoat.es/@sean/\(id)", method: .get)
+                let response = try await client.execute(uri: "/reach/scoat.es/@sean/\(id)", method: .get)
                 #expect(response.status == .ok)
             }
-            let limited = try await client.execute(uri: "/reach?url=https://scoat.es/@sean/3", method: .get)
+            let limited = try await client.execute(uri: "/reach/scoat.es/@sean/3", method: .get)
             #expect(limited.status == .tooManyRequests)
             #expect(limited.headers[.retryAfter] == "600")
             // Cached results don't count against the fresh limit.
-            let cached = try await client.execute(uri: "/reach?url=https://scoat.es/@sean/1", method: .get)
+            let cached = try await client.execute(uri: "/reach/scoat.es/@sean/1", method: .get)
             #expect(cached.status == .ok)
         }
         #expect(harness.stub.calls == 2)
@@ -365,7 +365,7 @@ let reachPath = "/reach?url=\(postURL)"
         let harness = Harness()
         harness.stub.state.withLock { $0.statuses["111"] = status("111", by: account("Mark@Mastodon.Social", followers: 10)) }
         try await harness.test { client in
-            let response = try await client.execute(uri: "/reach?url=https://scoat.es/@mark@mastodon.social/111", method: .get)
+            let response = try await client.execute(uri: "/reach/scoat.es/@mark@mastodon.social/111", method: .get)
             #expect(response.status == .ok)
         }
     }
@@ -377,7 +377,7 @@ let reachPath = "/reach?url=\(postURL)"
         let author = account("sean", followers: 10)
         harness.stub.state.withLock { $0.statuses["111"] = status("111", by: author, quotes: 2) }
         try await harness.test { client in
-            let response = try await client.execute(uri: "/reach?url=https://scoat.es/@sean/111", method: .get)
+            let response = try await client.execute(uri: "/reach/scoat.es/@sean/111", method: .get)
             #expect(response.status == .ok)
             #expect(response.text.contains(#"<a href="https://scoat.es/@sean/111/quotes">2</a>"#))
         }
@@ -388,7 +388,7 @@ let reachPath = "/reach?url=\(postURL)"
         let author = account("sean", followers: 10)
         harness.stub.state.withLock { $0.statuses["111"] = status("111", by: author, quotes: 0) }
         try await harness.test { client in
-            let response = try await client.execute(uri: "/reach?url=https://scoat.es/@sean/111", method: .get)
+            let response = try await client.execute(uri: "/reach/scoat.es/@sean/111", method: .get)
             #expect(response.status == .ok)
             #expect(!response.text.contains("/111/quotes"))
         }
@@ -399,7 +399,7 @@ let reachPath = "/reach?url=\(postURL)"
         let author = account("sean", followers: 10)
         harness.stub.state.withLock { $0.statuses["111"] = status("111", by: author, quotes: nil) }
         try await harness.test { client in
-            let response = try await client.execute(uri: "/reach?url=https://scoat.es/@sean/111", method: .get)
+            let response = try await client.execute(uri: "/reach/scoat.es/@sean/111", method: .get)
             #expect(response.status == .ok)
             #expect(response.text.contains("not reported"))
         }
@@ -432,18 +432,18 @@ let reachPath = "/reach?url=\(postURL)"
         }
         let markers = ["post one", "post two", "post three"]
         try await harness.test { client in
-            let byFavourites = try await client.execute(uri: "/popular?url=https://scoat.es/@sean&sort=favourites", method: .get)
+            let byFavourites = try await client.execute(uri: "/popular/scoat.es/@sean?sort=favourites", method: .get)
             #expect(byFavourites.status == .ok)
             #expect(order(byFavourites.text, of: markers) == ["post one", "post three", "post two"])
             #expect(byFavourites.text.contains("3 recent posts looked at"))
-            #expect(byFavourites.text.contains("/reach?url=https%3A%2F%2Fscoat.es%2F%40sean%2F1"))
+            #expect(byFavourites.text.contains("href=\"/reach/scoat.es/@sean/1\""))
 
             // Boosts is the default sort.
-            let byBoosts = try await client.execute(uri: "/popular?url=https://scoat.es/@sean", method: .get)
+            let byBoosts = try await client.execute(uri: "/popular/scoat.es/@sean", method: .get)
             #expect(order(byBoosts.text, of: markers) == ["post two", "post one", "post three"])
             #expect(byBoosts.text.contains("Fetched earlier and cached."))
 
-            let byDate = try await client.execute(uri: "/popular?url=https://scoat.es/@sean&sort=date&limit=2", method: .get)
+            let byDate = try await client.execute(uri: "/popular/scoat.es/@sean?sort=date&limit=2", method: .get)
             #expect(order(byDate.text, of: markers) == ["post three", "post two"])
         }
         #expect(harness.stub.calls == 2)
@@ -454,12 +454,12 @@ let reachPath = "/reach?url=\(postURL)"
             (1...30).map { status(String($0), by: sean, favourites: $0, content: "<p>post \($0)</p>") }
         }
         try await harness.test { client in
-            let short = try await client.execute(uri: "/popular?url=https://scoat.es/@sean&sort=favourites", method: .get)
+            let short = try await client.execute(uri: "/popular/scoat.es/@sean?sort=favourites", method: .get)
             #expect(short.text.contains("<p>post 30</p>"))
             #expect(!short.text.contains("<p>post 5</p>"))
             #expect(short.text.contains("Show all 30 posts"))
 
-            let all = try await client.execute(uri: "/popular?url=https://scoat.es/@sean&sort=favourites&all=1", method: .get)
+            let all = try await client.execute(uri: "/popular/scoat.es/@sean?sort=favourites&all=1", method: .get)
             #expect(all.text.contains("<p>post 5</p>"))
         }
     }
@@ -467,7 +467,7 @@ let reachPath = "/reach?url=\(postURL)"
     @Test func storageOnlyOptOutIsShownButNotArchived() async throws {
         let harness = harnessWithPosts({ sean in [status("1", by: sean, favourites: 1)] }, sean: account("sean", followers: 10, indexable: false))
         try await harness.test { client in
-            let response = try await client.execute(uri: "/popular?url=https://scoat.es/@sean", method: .get)
+            let response = try await client.execute(uri: "/popular/scoat.es/@sean", method: .get)
             #expect(response.status == .ok)
         }
         let archived = await harness.store.allKeys().filter { $0.pk.hasPrefix("ACCT#") || $0.pk.hasPrefix("STATUS#") }
@@ -477,7 +477,7 @@ let reachPath = "/reach?url=\(postURL)"
     @Test func archivesFavouriteCounts() async throws {
         let harness = harnessWithPosts { sean in [status("1", by: sean, reblogs: 2, favourites: 3)] }
         try await harness.test { client in
-            _ = try await client.execute(uri: "/popular?url=https://scoat.es/@sean", method: .get)
+            _ = try await client.execute(uri: "/popular/scoat.es/@sean", method: .get)
         }
         let meta = try #require(await harness.store.get(StoreKey(pk: "STATUS#scoat.es#1", sk: "META")))
         #expect(meta["favouritesCount"] == .number(3))
@@ -489,7 +489,7 @@ let reachPath = "/reach?url=\(postURL)"
         let harness = Harness()
         harness.stub.state.withLock { $0.accounts["sean"] = account("sean", followers: 10, noindex: true) }
         try await harness.test { client in
-            let response = try await client.execute(uri: "/popular?url=https://scoat.es/@sean", method: .get)
+            let response = try await client.execute(uri: "/popular/scoat.es/@sean", method: .get)
             #expect(response.status == .forbidden)
         }
         #expect(harness.stub.calls == 1)
@@ -548,5 +548,75 @@ let reachPath = "/reach?url=\(postURL)"
     @Test func emptyTableNameMeansMemoryStore() {
         let provider = EnvironmentVariablesProvider(environmentVariables: ["TABLE_NAME": ""])
         #expect(AppConfig(reader: ConfigReader(provider: provider)).tableName == nil)
+    }
+}
+
+@Suite struct CleanURLTests {
+    @Test func formSubmissionRedirectsToPathFormWithoutDefaults() async throws {
+        let harness = Harness()
+        try await harness.test { client in
+            let response = try await client.execute(
+                uri: "/reach?url=https%3A%2F%2Fscoat.es%2F%40sean%2F111&overlap=0.6&decay=0.9",
+                method: .get
+            )
+            #expect(response.status == .movedPermanently)
+            #expect(response.headers[.location] == "/reach/scoat.es/@sean/111?decay=0.9")
+        }
+        #expect(harness.stub.calls == 0)
+    }
+
+    @Test func schemeIsOptional() async throws {
+        let harness = Harness()
+        try await harness.test { client in
+            let response = try await client.execute(uri: "/reach?url=scoat.es%2F%40sean%2F111", method: .get)
+            #expect(response.headers[.location] == "/reach/scoat.es/@sean/111")
+        }
+    }
+
+    @Test func popularRedirectKeepsOnlyNonDefaultOptions() async throws {
+        let harness = Harness()
+        try await harness.test { client in
+            let defaults = try await client.execute(
+                uri: "/popular?url=https%3A%2F%2Fscoat.es%2F%40sean&limit=100&sort=boosts",
+                method: .get
+            )
+            #expect(defaults.headers[.location] == "/popular/scoat.es/@sean")
+            let custom = try await client.execute(
+                uri: "/popular?url=https%3A%2F%2Fscoat.es%2F%40sean&limit=50&sort=date",
+                method: .get
+            )
+            #expect(custom.headers[.location] == "/popular/scoat.es/@sean?sort=date&limit=50")
+        }
+    }
+
+    @Test func unparseableURLIsNotRedirected() async throws {
+        let harness = Harness()
+        try await harness.test { client in
+            let response = try await client.execute(uri: "/reach?url=scoat.es%2Fabout", method: .get)
+            #expect(response.status == .badRequest)
+        }
+    }
+
+    @Test func escapedURLsStayInQueryForm() {
+        let flipboard = "https://flipboard.com/@cbcnews/toronto-qajtcaoiz/-/a-4tEUvZt0SDygypdU1Br_nw%3Aa%3A107108217-%2F0"
+        #expect(Links.pathForm(flipboard) == nil)
+        #expect(Links.reach("/reach", url: flipboard).hasPrefix("/reach?url=https%3A%2F%2Fflipboard.com%2F"))
+        #expect(Links.pathForm("https://scoat.es/@sean/1?x=1") == nil)
+        #expect(Links.pathForm("https://scoat.es//x") == nil)
+        #expect(Links.pathForm("http://scoat.es/@sean/1") == nil)
+        #expect(Links.pathForm("https://scoat.es/@sean@chaos.social/1") == "scoat.es/@sean@chaos.social/1")
+    }
+
+    @Test func headAnswersLikeGetWithoutBody() async throws {
+        let harness = Harness()
+        harness.stub.state.withLock { $0.statuses["111"] = status("111", by: account("sean", followers: 10)) }
+        try await harness.test { client in
+            let head = try await client.execute(uri: reachPath, method: .head)
+            #expect(head.status == .ok)
+            #expect(head.body.readableBytes == 0)
+            #expect(head.headers[.contentSecurityPolicy] != nil)
+            let index = try await client.execute(uri: "/", method: .head)
+            #expect(index.status == .ok)
+        }
     }
 }

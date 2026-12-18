@@ -46,12 +46,9 @@ struct PopularOptions: Sendable, Equatable {
     var limit: Int
     var showAll: Bool
 
-    func href(_ path: String, url: String) -> String {
-        var items = [("url", url), ("sort", sort.rawValue), ("limit", String(limit))]
-        if showAll {
-            items.append(("all", "1"))
-        }
-        return path + "?" + Query.encode(items)
+    /// The number of posts looked at when the request doesn't say.
+    static func defaultLimit(max: Int) -> Int {
+        min(100, max)
     }
 }
 
@@ -83,7 +80,17 @@ struct PopularForm: HTML, Sendable {
             h2 { heading }
             div(.class("field")) {
                 label(.for("popular-url")) { "Profile URL" }
-                input(.type(.url), .id("popular-url"), .name("url"), .value(url), .placeholder("https://scoat.es/@sean"), .required)
+                input(
+                    .type(.text),
+                    .custom(name: "inputmode", value: "url"),
+                    .custom(name: "autocapitalize", value: "off"),
+                    .custom(name: "spellcheck", value: "false"),
+                    .id("popular-url"),
+                    .name("url"),
+                    .value(url),
+                    .placeholder("https://scoat.es/@sean"),
+                    .required
+                )
             }
             div(.class("field-row")) {
                 div(.class("field")) {
@@ -147,11 +154,11 @@ struct PopularPage: HTML, Sendable {
                 nav(.class("sort"), .custom(name: "aria-label", value: "Sort")) {
                     span(.class("muted")) { "Sort by " }
                     for sort in PopularSort.allCases {
-                        let target = PopularOptions(sort: sort, limit: options.limit, showAll: options.showAll)
+                        let target = href(PopularOptions(sort: sort, limit: options.limit, showAll: options.showAll))
                         if sort == options.sort {
-                            a(.href(target.href(paths.popular, url: url)), .custom(name: "aria-current", value: "page")) { sort.label }
+                            a(.href(target), .custom(name: "aria-current", value: "page")) { sort.label }
                         } else {
-                            a(.href(target.href(paths.popular, url: url))) { sort.label }
+                            a(.href(target)) { sort.label }
                         }
                     }
                 }
@@ -161,13 +168,17 @@ struct PopularPage: HTML, Sendable {
                     }
                 }
                 if listed.count < sorted.count {
-                    let all = PopularOptions(sort: options.sort, limit: options.limit, showAll: true)
-                    p { a(.href(all.href(paths.popular, url: url))) { "Show all \(Format.number(sorted.count)) posts" } }
+                    let all = href(PopularOptions(sort: options.sort, limit: options.limit, showAll: true))
+                    p { a(.href(all)) { "Show all \(Format.number(sorted.count)) posts" } }
                 }
             }
             p(.class("meta")) { cached ? "Fetched earlier and cached." : "Fetched just now." }
             PopularForm(action: paths.popular, heading: "Look up another account", url: url, options: options, maxLimit: maxLimit)
         }
+    }
+
+    func href(_ target: PopularOptions) -> String {
+        Links.popular(paths.popular, url: url, options: target, defaultLimit: PopularOptions.defaultLimit(max: maxLimit))
     }
 }
 
@@ -202,7 +213,7 @@ struct PopularPostView: HTML, Sendable {
                     " · "
                     a(.href(url)) { "View" }
                     " · "
-                    a(.href(reachPath + "?" + Query.encode([("url", url)]))) { "Estimate reach" }
+                    a(.href(Links.reach(reachPath, url: url))) { "Estimate reach" }
                 }
             }
         }

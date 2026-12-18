@@ -42,7 +42,15 @@ public struct ContextAdapter<Outer: RequestContext>: HTTPResponder {
 
     public func respond(to request: Request, context: Outer) async throws -> Response {
         let source = AppContextSource(logger: context.logger, clientAddress: clientAddress(context))
-        return try await inner.respond(to: request, context: AppRequestContext(source: source))
+        guard request.method == .head else {
+            return try await inner.respond(to: request, context: AppRequestContext(source: source))
+        }
+        // HEAD runs as GET with the body dropped, so every GET route answers it.
+        var head = request.head
+        head.method = .get
+        var response = try await inner.respond(to: Request(head: head, body: request.body), context: AppRequestContext(source: source))
+        response.body = ResponseBody()
+        return response
     }
 }
 

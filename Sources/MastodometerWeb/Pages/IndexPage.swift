@@ -13,7 +13,10 @@ struct ReachForm: HTML, Sendable {
             div(.class("field")) {
                 label(.for("reach-url")) { "Post URL" }
                 input(
-                    .type(.url),
+                    .type(.text),
+                    .custom(name: "inputmode", value: "url"),
+                    .custom(name: "autocapitalize", value: "off"),
+                    .custom(name: "spellcheck", value: "false"),
                     .id("reach-url"),
                     .name("url"),
                     .value(url),
