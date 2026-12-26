@@ -113,13 +113,8 @@ public struct PageController: Sendable {
             }
             guard serverFetch else {
                 let served = try await app.account(reference, client: Self.client(context))
-                // The browser's default limit means "as many as allowed", which
-                // for the server-fetched page is its own default.
                 var serverOptions = options
-                serverOptions.limit =
-                    options.limit == popularDefaultLimit(serverFetch: false)
-                    ? popularDefaultLimit(serverFetch: true)
-                    : min(options.limit, app.config.popularMax)
+                serverOptions.limit = min(options.limit, app.config.popularMax)
                 let serverFetchURL = Links.popular(
                     Self.paths.popular,
                     url: url,
@@ -159,10 +154,9 @@ public struct PageController: Sendable {
         }
     }
 
-    /// Browser-fetched pages read every post up to the cap unless asked for
-    /// fewer; server-fetched pages default to `PopularOptions.defaultLimit`.
+    /// `PopularOptions.defaultLimit`, under the cap for how the posts are fetched.
     func popularDefaultLimit(serverFetch: Bool) -> Int {
-        serverFetch ? PopularOptions.defaultLimit(max: app.config.popularMax) : app.config.popularBrowserMax
+        PopularOptions.defaultLimit(max: serverFetch ? app.config.popularMax : app.config.popularBrowserMax)
     }
 
     func popularOptions(_ request: Request, serverFetch: Bool) -> PopularOptions {

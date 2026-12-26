@@ -81,9 +81,8 @@ struct IndexPage: HTML, Sendable {
             ReachForm(action: paths.reach)
             PopularForm(
                 action: paths.popular,
-                options: PopularOptions(sort: .boosts, limit: maxPopular, showAll: false),
-                maxLimit: maxPopular,
-                defaultLimit: maxPopular
+                options: PopularOptions(sort: .boosts, limit: PopularOptions.defaultLimit(max: maxPopular), showAll: false),
+                maxLimit: maxPopular
             )
         }
     }

@@ -314,7 +314,7 @@ struct PopularShell: HTML, Sendable {
                 .custom(name: "data-account-id", value: account.accountID),
                 .custom(name: "data-handle", value: account.handle),
                 .custom(name: "data-url", value: url),
-                .custom(name: "data-default-limit", value: String(maxLimit)),
+                .custom(name: "data-default-limit", value: String(PopularOptions.defaultLimit(max: maxLimit))),
                 .custom(name: "data-max", value: String(maxLimit)),
                 .custom(name: "data-expected", value: String(expected)),
                 .custom(name: "data-render", value: renderPath),
@@ -336,8 +336,7 @@ struct PopularShell: HTML, Sendable {
                 heading: "Look up another account",
                 url: url,
                 options: options,
-                maxLimit: maxLimit,
-                defaultLimit: maxLimit
+                maxLimit: maxLimit
             )
         }
     }
