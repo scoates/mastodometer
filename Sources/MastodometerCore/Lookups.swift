@@ -145,7 +145,7 @@ public struct LookupResult<Snapshot: Sendable>: Sendable {
 }
 
 public enum Lookups {
-    public static let popularTextLimit = 280
+    public static let popularTextLimit = 1000
 
     /// Fetches a post and its boosters. The post is read over ActivityPub,
     /// from the server it was posted on. Boosters come from that server's
